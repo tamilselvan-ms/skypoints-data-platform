@@ -34,6 +34,8 @@ class ManifestFile:
             raise ValueError("Invalid relative COPY path")
         if not isinstance(staged_name, str) or not staged_name.strip():
             raise ValueError("Staged filename is required")
+        if not version_required and staged_name != path:
+            raise ValueError("Internal staged filename must equal the relative COPY path")
         if not SHA256.fullmatch(sha):
             raise ValueError("Expected lowercase SHA-256")
         version = row.get("version")
@@ -95,9 +97,12 @@ def verify_s3_manifest(text, *, key, prefix, producer):
     ):
         raise ValueError("S3 manifest does not meet the configured provenance contract")
     files = tuple(ManifestFile.from_dict(row, version_required=True) for row in manifest["files"])
+    landing_key = prefix.removeprefix("s3://").split("/", 1)[1]
     for item in files:
         if Path(item.path).parent.name != f"sha256={item.file.checksum}":
             raise ValueError("S3 paths must be content-addressed by the attested SHA-256")
+        if item.staged_name not in (landing_key + item.path, prefix + item.path):
+            raise ValueError("S3 staged filename must identify the same bucket object as the COPY path")
     return VerifiedS3Manifest(files, prefix, producer, hashlib.sha256(canonical).hexdigest())
 
 

@@ -1,4 +1,6 @@
 import os
+import hmac
+import json
 from pathlib import Path
 
 import pytest
@@ -115,22 +117,24 @@ def test_snowflake_copy_dbt_and_transaction(tmp_path, business_vectors):
         dbt_command(None, "test", target="snowflake")
 
 
-def signed_example(*, path=None, version="version-1"):
-    import hmac
-
-    import json
-
+def signed_example(*, path=None, version="version-1", swap_names=False):
     from src.cloud_manifest import IMMUTABILITY_CONTRACT
 
     key = bytes(range(32))
     file = example(path or f"members/sha256={'a' * 64}/SKYPOINTS_MEMBER_20240115_000000.dat.gz")
     file["version"] = version
+    file["staged_name"] = "landing/" + file["path"]
     manifest = {
         "schema_version": 1, "producer": "fixture-producer",
         "stage_url": "s3://fixture-bucket/landing/",
         "immutability": IMMUTABILITY_CONTRACT,
         "files": [file],
     }
+    if swap_names:
+        other = file | {"path": file["path"].replace("20240115", "20240116")}
+        file["staged_name"] = "landing/" + other["path"]
+        other["staged_name"] = "landing/" + file["path"]
+        manifest["files"].append(other)
     canonical = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     signature = hmac.digest(key, canonical.encode(), "sha256").hex()
     payload = json.dumps({"manifest": manifest, "hmac_sha256": signature})
@@ -166,6 +170,22 @@ def test_s3_manifest_authentication_and_stage_binding():
         verify_s3_manifest(payload, **(options | {"producer": "different"}))
     with pytest.raises(ValueError, match="authenticated"):
         load_files(None, "s3", [manifest.files[0]])
+
+
+def test_authenticated_equal_count_objects_cannot_swap_staged_names():
+    from src.cloud_manifest import verify_s3_manifest
+
+    payload, options = signed_example(swap_names=True)
+    with pytest.raises(ValueError, match="same bucket object"):
+        verify_s3_manifest(payload, **options)
+
+
+def test_internal_staged_name_matches_exact_relative_path():
+    row = example()
+    with pytest.raises(ValueError, match="relative COPY path"):
+        ManifestFile.from_dict(row, version_required=False)
+    row["staged_name"] = row["path"]
+    assert ManifestFile.from_dict(row, version_required=False).staged_name == row["path"]
 
 
 @pytest.mark.parametrize(
