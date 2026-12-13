@@ -5,6 +5,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from itertools import chain
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -154,7 +155,26 @@ def legacy_excel(spec):
 
 
 def redemption_documents(stream):
-    for number, line in enumerate(stream, 1):
+    limit = 8 * 1024 * 1024
+    first = stream.readline()
+    if first.lstrip().startswith("{"):
+        try:
+            json.loads(first)
+        except ValueError:
+            # Accept a small pretty-printed object while keeping NDJSON streaming.
+            rest = stream.read(limit + 1)
+            if len(first) + len(rest) <= limit:
+                try:
+                    document = json.loads(first + rest)
+                except ValueError:
+                    pass
+                else:
+                    if isinstance(document, dict):
+                        yield Record(1, first + rest)
+                        return
+            stream.seek(0)
+            first = stream.readline()
+    for number, line in enumerate(chain([first], stream), 1):
         if line.strip():
             yield Record(number, line.rstrip("\r\n"))
 

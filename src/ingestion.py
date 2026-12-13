@@ -28,7 +28,7 @@ def connect(path):
 
     db = duckdb.connect(str(path), config={"threads": "2"})
     try:
-        for script in ("bootstrap.sql", "members.sql"):
+        for script in ("bootstrap.sql", "members.sql", "redemptions.sql"):
             db.execute((ROOT / "warehouse" / script).read_text())
         bootstrap_countries(db, COUNTRY_COLUMNS)
     except BaseException:
@@ -115,6 +115,11 @@ def ingest(db, spec, batch_id=None):
                     ],
                 )
                 count += len(chunk)
+            if spec.feed == "redemptions":
+                db.execute(
+                    "update raw.redemptions set raw_payload = try_cast(raw_record as json) "
+                    "where file_id = ?", [file_id],
+                )
             checkpoint(db, file_id, "RAW_LOADED", count)
     except Exception as error:
         mark_failed(db, file_id, error)

@@ -33,3 +33,10 @@
 - Prior checkpoint: `0df6903`. Added six physical targets and exact affected-key reconciliation. Canonical updates, old-target deletions, destination writes, conflicts and the publication marker use one transaction.
 - Pytest passed 22 cases. The injected failure after deletion restored the canonical row, old target and STAGED checkpoint. Retry selected USA over the intermediate AUS event and matched every canonical column. Unknown routing passed. Ruff and diff checks passed.
 - Next checkpoint validates and publishes redemption documents and transactions.
+
+## M5 · Redemption processing and local orchestration
+
+- Prior checkpoint: `694085d`. Added JSON/NDJSON document and transaction grains, array indices, parent and transaction quarantine, incremental facts and a current-member left join.
+- Pytest passed 24 cases and Ruff passed. A synthetic CLI run executed 14 dbt operations and completed both feeds. Tests verified two sample facts, duplicate collapse, stale-status replay protection, rejected miles/parents, a changing-owner conflict and late member resolution.
+- Miles accept nonnegative JSON integer tokens up to signed 64-bit range. Registration, staging, publication and completion are resumable via the local pipeline.
+- Next checkpoint expands recovery coverage and publishes per-file reconciliation metrics.

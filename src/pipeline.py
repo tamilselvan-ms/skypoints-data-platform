@@ -1,0 +1,96 @@
+"""Local assessment workflow with resumable, durable file checkpoints."""
+
+import argparse
+import os
+from datetime import datetime
+from pathlib import Path
+
+from src.adapters import FileSpec
+from src.ingestion import checkpoint, connect, ingest, mark_failed, transaction, writer_lock
+from src.publication import publish_members, publish_redemptions
+from src.staging import dbt_command
+
+PUBLISHERS = {"members": publish_members, "redemptions": publish_redemptions}
+
+
+def run(path, specs, *, fault=None):
+    with writer_lock(path):
+        with connect(path) as db:
+            for spec in specs:
+                ingest(db, spec)
+            staging = db.execute(
+                "select file_id from ops.ingestion_audit where last_success = 'RAW_LOADED'"
+            ).fetchall()
+        if staging:
+            try:
+                if fault:
+                    fault("after_raw")
+                dbt_command(path, "build")
+            except Exception as error:
+                with connect(path) as db:
+                    for (file_id,) in staging:
+                        mark_failed(db, file_id, error)
+                raise
+            with connect(path) as db, transaction(db):
+                for (file_id,) in staging:
+                    checkpoint(db, file_id, "STAGED")
+        with connect(path) as db:
+            for feed, publish in PUBLISHERS.items():
+                pending = db.execute(
+                    "select file_id from ops.ingestion_audit where last_success = 'STAGED' and feed = ?",
+                    [feed],
+                ).fetchall()
+                if pending:
+                    try:
+                        if feed == "members":
+                            publish(db, fault=fault)
+                        else:
+                            publish(db)
+                        if fault:
+                            fault("after_publication")
+                    except Exception as error:
+                        for (file_id,) in pending:
+                            mark_failed(db, file_id, error)
+                        raise
+            db.execute(
+                """
+                update ops.ingestion_audit set status = 'COMPLETED', last_success = 'COMPLETED',
+                    error = null, updated_at = current_timestamp
+                where last_success = 'PUBLISHED'
+                """
+            )
+            return db.execute(
+                "select feed, status, count(*), sum(raw_count) from ops.ingestion_audit "
+                "group by feed, status order by feed, status"
+            ).fetchall()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, default=Path(os.getenv("SKYPOINTS_DB", "skypoints.duckdb")))
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands.add_parser("bootstrap")
+    run_parser = subcommands.add_parser("run")
+    run_parser.add_argument("--input-dir", type=Path, required=True)
+    run_parser.add_argument(
+        "--legacy-event", "--business-date", type=datetime.fromisoformat,
+        help="UTC event timestamp for legacy workbooks, or date for midnight UTC",
+    )
+    args = parser.parse_args()
+    if args.command == "bootstrap":
+        with writer_lock(args.db), connect(args.db):
+            print("DuckDB schemas and tables ready")
+    else:
+        if not args.input_dir.is_dir():
+            parser.error("input directory does not exist")
+        files = sorted(p for p in args.input_dir.iterdir() if p.is_file() and not p.name.startswith("."))
+        try:
+            specs = [FileSpec.from_path(file, args.legacy_event) for file in files]
+        except ValueError as error:
+            parser.error(str(error))
+        for feed, status, files, rows in run(args.db, specs):
+            print(f"{feed}: {status} files={files} raw_records={rows}")
+
+
+if __name__ == "__main__":
+    main()

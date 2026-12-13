@@ -14,7 +14,7 @@ class Entity:
     key: str
     columns: tuple[str, ...]
     tie_break: str = ""
-    eligibility: str = ""
+    identity: str | None = None
 
     @property
     def stored_columns(self):
@@ -31,16 +31,34 @@ MEMBERS = Entity(
     ),
 )
 
+REDEMPTIONS = Entity(
+    "redemptions", "stg.stg_redemptions", "gold.fact_redemption", "transaction_key",
+    ("member_key", "txn_id", "partner", "txn_date", "feed_date", "miles", "status",
+     "event_ts", "file_id", "source_row", "array_index", "record_hash"),
+    tie_break=", s.array_index", identity="member_key",
+)
 COUNTRY_COLUMNS = (*MEMBERS.stored_columns, 'created_at', 'updated_at')
 
 
 def prepare(db, entity):
     selected = ", ".join(f"s.{name}" for name in (entity.key, *entity.columns))
+    identity_conflicts = ""
+    if entity.identity:
+        identity_conflicts = f"""
+        union
+        select s.{entity.key}, s.event_ts
+        from eligible_history s left join {entity.target} t on t.{entity.key} = s.{entity.key}
+        where (t.{entity.key} is not null and s.{entity.identity} <> t.{entity.identity})
+           or (t.{entity.key} is null and s.{entity.key} in (
+               select {entity.key} from eligible_history
+               group by {entity.key} having count(distinct {entity.identity}) > 1
+           ))
+        """
     db.execute(
         (ROOT / "warehouse/prepare_publication.sql").read_text().format(
             feed=entity.feed, key=entity.key, staging=entity.staging, target=entity.target,
             select_columns=selected + ", false as is_disputed",
-            tie_break=entity.tie_break, eligibility=entity.eligibility,
+            tie_break=entity.tie_break, identity_conflicts=identity_conflicts,
         )
     )
 
@@ -94,4 +112,11 @@ def publish_members(db, fault=None):
         if fault:
             fault("after_country_delete")
         publish_countries(db, COUNTRY_COLUMNS)
+        mark_published(db)
+
+
+def publish_redemptions(db):
+    prepare(db, REDEMPTIONS)
+    with transaction(db):
+        merge_entity(db, REDEMPTIONS)
         mark_published(db)

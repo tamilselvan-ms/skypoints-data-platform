@@ -63,3 +63,20 @@
     {%- endfor %}
     ))
 {%- endmacro %}
+
+{% macro json_value(column, field) -%}
+    {%- if target.type == 'snowflake' -%}
+        get({{ column }}, '{{ field }}')
+    {%- else -%}
+        json_extract({{ column }}, '$.{{ field }}')
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro json_type(column) -%}
+    {{ 'typeof' if target.type == 'snowflake' else 'json_type' }}({{ column }})
+{%- endmacro %}
+
+{% macro json_string(column, field) -%}
+    case when {{ json_type(json_value(column, field)) }} = 'VARCHAR'
+         then {{ trimmed(json_text(column, field)) }} end
+{%- endmacro %}
