@@ -32,3 +32,9 @@ create table if not exists ops.event_conflicts (
     detected_at timestamptz not null default current_timestamp,
     primary key (feed, entity_key, event_ts)
 );
+
+create view if not exists ops.duplicate_member_names as
+select member_name, count(*) as canonical_members
+from gold.dim_member
+group by member_name
+having count(*) > 1;

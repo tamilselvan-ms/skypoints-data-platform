@@ -9,6 +9,12 @@ sources:
     schema: ops
     tables:
       - name: ingestion_audit
+      - name: country_reconciliation
+  - name: gold
+    schema: gold
+    tables:
+      - name: dim_member
+      - name: fact_redemption
 seeds:
   - name: country_map
     columns:
@@ -23,6 +29,12 @@ models:
   - name: stg_members
     columns:
       - name: file_id
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              config:
+                tags: [full_reconciliation]
       - name: source_row
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              config:
+                tags: [full_reconciliation]

@@ -21,9 +21,9 @@ def event(db, file_id, day, country="IND", payload="hash", valid=True, name="Syn
         """
         insert into ops.ingestion_audit (
             file_id, source_system, feed, file_name, checksum, business_date, event_ts,
-            batch_id, status, last_success, attempts
+            batch_id, status, last_success, attempts, raw_count
         )
-        values (?, 'SKYPOINTS', 'members', ?, 'hash', ?, ?, 'batch', 'STAGED', 'STAGED', 1)
+        values (?, 'SKYPOINTS', 'members', ?, 'hash', ?, ?, 'batch', 'STAGED', 'STAGED', 1, 1)
         """,
         [file_id, file_id, day, day],
     )
@@ -114,3 +114,34 @@ def test_unknown_country_target_and_exactly_one_copy(db):
     publish_members(db)
     assert db.execute("select country_code from gold.table_unknown").fetchall() == [("UNK",)]
     assert db.execute("select * from ops.country_reconciliation").fetchall() == []
+
+
+def test_metrics_reconcile_and_classify_each_file(db):
+    event(db, "winner", "2024-01-10", "USA", "new")
+    event(db, "older_in_batch", "2024-01-02")
+    event(db, "identical", "2024-01-02")
+    event(db, "rejected", "2024-01-11", "USA", "bad", False)
+    publish_members(db)
+    event(db, "late", "2024-01-03")
+    publish_members(db)
+    assert db.execute(
+        """
+        select file_id, accepted_events, duplicate_events, older_events, superseded_events,
+               rejected_events from ops.file_metrics order by file_id
+        """
+    ).fetchall() == [
+        ("identical", 0, 0, 0, 1, 0),
+        ("late", 0, 0, 1, 0, 0),
+        ("older_in_batch", 0, 1, 0, 0, 0),
+        ("rejected", 0, 0, 0, 0, 1),
+        ("winner", 1, 0, 0, 0, 0),
+    ]
+
+
+def test_incomplete_staging_blocks_publication(db):
+    event(db, "incomplete", "2024-01-10")
+    db.execute("update ops.ingestion_audit set raw_count = 2")
+    with pytest.raises(RuntimeError, match="counts do not reconcile"):
+        publish_members(db)
+    assert state(db) is None
+    assert db.execute("select last_success from ops.ingestion_audit").fetchone() == ("STAGED",)

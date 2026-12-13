@@ -30,5 +30,8 @@ with parsed as (
 )
 select file_id, source_row, event_ts, business_date, batch_id, file_name, checksum, loaded_at,
        source_system, payload, items, member_id, feed_date, errors,
-       {{ array_length('errors') }} = 0 as is_valid
+       {{ array_length('errors') }} = 0 as is_valid,
+       case when {{ array_length('errors') }} = 0 then
+           {{ 'array_size' if target.type == 'snowflake' else 'json_array_length' }}(items)
+       else 0 end as transaction_count
 from validated

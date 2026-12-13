@@ -25,7 +25,7 @@ def run(path, specs, *, fault=None):
             try:
                 if fault:
                     fault("after_raw")
-                dbt_command(path, "build")
+                dbt_command(path, "build", "--exclude", "tag:full_reconciliation")
             except Exception as error:
                 with connect(path) as db:
                     for (file_id,) in staging:

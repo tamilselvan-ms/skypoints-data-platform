@@ -53,3 +53,17 @@ create table if not exists raw.redemptions (
     loaded_at timestamptz default current_timestamp,
     primary key (file_id, source_row)
 );
+
+create table if not exists ops.file_metrics (
+    file_id varchar primary key,
+    source_occurrences bigint not null,
+    valid_documents bigint,
+    rejected_documents bigint,
+    valid_events bigint not null,
+    rejected_events bigint not null,
+    accepted_events bigint not null,
+    duplicate_events bigint not null,
+    older_events bigint not null,
+    conflict_events bigint not null,
+    superseded_events bigint not null
+);

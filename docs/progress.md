@@ -50,3 +50,9 @@
 
 - Prior checkpoint: `82dc9b1`. Regression tests exposed two defects. A changed source could load under a stale checksum, and invalid UTF-8 was silently replaced. RAW ingestion now rechecks checksums before commit and quarantines malformed encoding with escaped bytes.
 - The two tests failed before the fixes. All 7 adapter tests passed after the fixes, along with Ruff and diff checks.
+
+## M6c · Reconciliation and invariants
+
+- Prior checkpoint: `8c908aa`. Per-file metrics are written in the publication transaction. Document counts and flatten counts reconcile independently. Valid events are classified into accepted, duplicate, older, conflict or superseded.
+- Full suite passed 31 pytest cases. Ruff and diff checks passed. A staging-count mismatch blocked publication. The first dbt test pass exposed an eager selection dependency across the two feeds, resolved with cautious selection for member-only builds.
+- Full-history dbt tests are tagged for periodic execution. Affected-key reconciliation runs in every member publication. Cloud deployment verification remains pending.

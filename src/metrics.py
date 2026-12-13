@@ -1,0 +1,82 @@
+"""Reconcile source grains and classify every pending occurrence before publication."""
+
+from src.ingestion import ROOT
+
+OUTCOMES = ("accepted", "duplicate", "older", "conflict", "superseded", "rejected")
+METRIC_FIELDS = (
+    "file_id", "source_occurrences", "valid_documents", "rejected_documents", "valid_events",
+    "rejected_events", "accepted_events", "duplicate_events", "older_events", "conflict_events",
+    "superseded_events",
+)
+
+
+def prepare_metrics(db, entity):
+    redemption = entity.feed == "redemptions"
+    db.execute(
+        (ROOT / "warehouse/publication_metrics.sql").read_text().format(
+            key=entity.key, staging=entity.staging, target=entity.target,
+            array_index="s.array_index" if redemption else "0",
+            match_array_index="and u.array_index = s.occurrence_index" if redemption else "",
+        )
+    )
+    event_counts = ", ".join(
+        f"sum(case when outcome = '{metric.upper()}' then 1 else 0 end) as {metric}_events"
+        for metric in OUTCOMES
+    )
+    optional_cte = ""
+    optional_join = ""
+    source_fields = (
+        "coalesce(e.total_events, 0) as source_occurrences, "
+        "null::bigint as valid_documents, null::bigint as rejected_documents, "
+        "coalesce(e.total_events, 0) as expected_events"
+    )
+    if redemption:
+        optional_cte = """,
+        documents as (
+            select d.file_id, count(*) as document_count,
+                   sum(case when d.is_valid then 1 else 0 end) as valid_documents,
+                   sum(case when d.is_valid then 0 else 1 end) as rejected_documents,
+                   sum(d.transaction_count) as expected_events
+            from stg.stg_redemption_documents d join pending_files p using (file_id)
+            group by d.file_id
+        )
+        """
+        optional_join = "left join documents d on p.file_id = d.file_id"
+        source_fields = """
+            coalesce(d.document_count, 0) as source_occurrences,
+            coalesce(d.valid_documents, 0) as valid_documents,
+            coalesce(d.rejected_documents, 0) as rejected_documents,
+            coalesce(d.expected_events, 0) as expected_events
+        """
+    db.execute(
+        f"""
+        create or replace temporary table pending_metrics as
+        with events as (
+            select file_id, count(*) as total_events, {event_counts}
+            from pending_event_outcomes group by file_id
+        ){optional_cte}
+        select p.file_id, {source_fields}, coalesce(e.total_events, 0) as total_events,
+               coalesce(e.total_events - e.rejected_events, 0) as valid_events,
+               {", ".join(f"coalesce(e.{outcome}_events, 0) as {outcome}_events" for outcome in OUTCOMES)},
+               a.raw_count
+        from pending_files p join ops.ingestion_audit a on p.file_id = a.file_id
+        left join events e on p.file_id = e.file_id
+        {optional_join}
+        """
+    )
+    invalid = db.execute(
+        """
+        select file_id from pending_metrics
+        where raw_count is distinct from source_occurrences or total_events <> expected_events
+           or accepted_events + duplicate_events + older_events + conflict_events + superseded_events
+                <> valid_events
+        limit 1
+        """
+    ).fetchone()
+    if invalid:
+        raise RuntimeError("Publication source counts do not reconcile")
+
+
+def persist_metrics(db):
+    fields = ", ".join(METRIC_FIELDS)
+    db.execute(f"insert into ops.file_metrics ({fields}) select {fields} from pending_metrics")

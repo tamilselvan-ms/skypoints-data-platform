@@ -20,4 +20,4 @@ def dbt_command(path, *arguments):
 
 
 def stage_members(path):
-    dbt_command(path, "build", "--select", "+quarantine_members")
+    dbt_command(path, "build", "--select", "+quarantine_members", "--indirect-selection", "cautious")

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from src.countries import delete_previous_countries, prepare_moves, publish_countries
 from src.ingestion import ROOT, transaction
+from src.metrics import persist_metrics, prepare_metrics
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ def merge_entity(db, entity):
 
 
 def mark_published(db):
+    persist_metrics(db)
     db.execute(
         """
         update ops.ingestion_audit set status = 'PUBLISHED', last_success = 'PUBLISHED',
@@ -105,6 +107,7 @@ def mark_published(db):
 
 def publish_members(db, fault=None):
     prepare(db, MEMBERS)
+    prepare_metrics(db, MEMBERS)
     prepare_moves(db)
     with transaction(db):
         merge_entity(db, MEMBERS)
@@ -117,6 +120,7 @@ def publish_members(db, fault=None):
 
 def publish_redemptions(db):
     prepare(db, REDEMPTIONS)
+    prepare_metrics(db, REDEMPTIONS)
     with transaction(db):
         merge_entity(db, REDEMPTIONS)
         mark_published(db)

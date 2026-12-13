@@ -45,7 +45,8 @@ with normalized as (
            datediff('year', birth, business_date) as years
     from typed
 )
-select concat(source_system, ':', member_id) as member_key, member_id, member_name,
+select case when member_id is not null then concat(source_system, ':', member_id) end
+       as member_key, member_id, member_name,
        enrolled as enrollment_date, flight as last_flight_date, tier_code, agent_name, state,
        country as country_raw, country_code, post_code, birth as dob, is_active, member_type,
        years - case when {{ year_anniversary('birth', 'years') }} > business_date then 1 else 0 end

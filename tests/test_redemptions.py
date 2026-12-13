@@ -65,6 +65,14 @@ def test_redemption_validation_order_and_late_member(tmp_path):
         ).fetchall() == [
             ("SYN001", "COMPLETED", "IND", "GLD"), ("SYN002", "COMPLETED", "IND", "GLD"),
         ]
+        assert db.execute(
+            """
+            select source_occurrences, valid_documents, rejected_documents, valid_events,
+                   rejected_events, accepted_events, duplicate_events
+            from ops.file_metrics where file_id = ?
+            """,
+            [update.file_id],
+        ).fetchone() == (4, 2, 2, 2, 6, 1, 1)
         assert db.execute("select count(*) from stg.quarantine_redemption_documents").fetchone() == (
             2,
         )
