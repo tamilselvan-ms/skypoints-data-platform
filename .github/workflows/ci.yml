@@ -1,0 +1,25 @@
+name: Local warehouse verification
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    env:
+      DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'
+      SKYPOINTS_DB: ${{ runner.temp }}/skypoints-ci.duckdb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -e '.[local,dev]'
+      - run: ruff check .
+      - run: pytest -q
+      - run: dbt parse --project-dir dbt --profiles-dir dbt
+      - run: python -m src.pipeline run --input-dir data/fixtures
+      - run: dbt test --project-dir dbt --profiles-dir dbt

@@ -56,3 +56,8 @@
 - Prior checkpoint: `8c908aa`. Per-file metrics are written in the publication transaction. Document counts and flatten counts reconcile independently. Valid events are classified into accepted, duplicate, older, conflict or superseded.
 - Full suite passed 31 pytest cases. Ruff and diff checks passed. A staging-count mismatch blocked publication. The first dbt test pass exposed an eager selection dependency across the two feeds, resolved with cautious selection for member-only builds.
 - Full-history dbt tests are tagged for periodic execution. Affected-key reconciliation runs in every member publication. Cloud deployment verification remains pending.
+
+## M7a · Local CI
+
+- Prior checkpoint: `6d98545`. The workflow installs the local dependencies, runs lint and pytest, parses dbt, runs both fixtures through the CLI and checks warehouse invariants.
+- Local dbt parse and Ruff passed. The hosted workflow awaits a remote run.
