@@ -21,3 +21,9 @@
 - The first dbt build caught a DuckDB array-function difference. The dialect macro corrected it. Pytest passed 17 cases and Ruff passed. dbt completed all 9 operations against the actual workbooks and produced 8 valid rows and 1 INVALID_ENROLLMENT quarantine.
 - Birthday and 89/90/91-day decisions are tested, including February 29. Rebuilding a pending file before the audit advances preserves unique occurrences.
 - Next checkpoint publishes latest valid members, then adds atomic physical targets.
+
+## M4a · Canonical member upserts
+
+- Prior checkpoint: `d898c16`. Set-based publication compares event time, advances unchanged watermarks, skips invalid candidates and detects conflicts against durable staged history.
+- Pytest passed 20 cases, including same-time conflicts across batches and newer authoritative corrections. Ruff and diff checks passed.
+- Next checkpoint adds physical targets and verifies atomic migration.

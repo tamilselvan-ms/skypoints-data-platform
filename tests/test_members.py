@@ -1,0 +1,81 @@
+import pytest
+
+from src.ingestion import checkpoint, connect
+from src.publication import publish_members
+
+STAGE = """
+create table stg.stg_members as
+select *, true as is_valid from gold.dim_member where false
+"""
+
+
+@pytest.fixture
+def db(tmp_path):
+    with connect(tmp_path / "test.duckdb") as connection:
+        connection.execute(STAGE)
+        yield connection
+
+
+def event(db, file_id, day, country="IND", payload="hash", valid=True, name="Synthetic"):
+    db.execute(
+        """
+        insert into ops.ingestion_audit (
+            file_id, source_system, feed, file_name, checksum, business_date, event_ts,
+            batch_id, status, last_success, attempts
+        )
+        values (?, 'SKYPOINTS', 'members', ?, 'hash', ?, ?, 'batch', 'STAGED', 'STAGED', 1)
+        """,
+        [file_id, file_id, day, day],
+    )
+    db.execute(
+        """
+        insert into stg.stg_members (
+            member_key, member_id, member_name, enrollment_date, country_code, as_of_date,
+            event_ts, file_id, source_row, record_hash, is_disputed, created_at, updated_at,
+            is_valid
+        ) values ('SKYPOINTS:1', '1', ?, '2020-01-01', ?, ?, ?, ?, 2, ?, false,
+                  current_timestamp, current_timestamp, ?)
+        """,
+        [name, country, day, day, file_id, payload, valid],
+    )
+
+
+def state(db):
+    return db.execute(
+        "select file_id, country_code, is_disputed from gold.dim_member"
+    ).fetchone()
+
+
+def test_watermark_order_and_invalid_newer_event(db):
+    event(db, "initial", "2024-01-01")
+    publish_members(db)
+    event(db, "unchanged", "2024-01-10")
+    publish_members(db)
+    event(db, "late", "2024-01-05", "USA", "new")
+    event(db, "invalid", "2024-01-11", "USA", "bad", False)
+    publish_members(db)
+    assert state(db) == ("unchanged", "IND", False)
+
+
+def test_conflict_after_publication(db):
+    event(db, "initial", "2024-01-01")
+    publish_members(db)
+    checkpoint(db, "initial", "COMPLETED")
+    event(db, "conflict", "2024-01-01", "USA", "other")
+    publish_members(db)
+    assert state(db) == ("initial", "IND", True)
+    assert db.execute("select feed, entity_key from ops.event_conflicts").fetchall() == [
+        ("members", "SKYPOINTS:1"),
+    ]
+    event(db, "correction", "2024-01-02", "USA", "other")
+    publish_members(db)
+    assert state(db) == ("correction", "USA", False)
+
+
+def test_conflict_in_batch_and_identical_duplicate(db):
+    event(db, "older", "2024-01-01")
+    event(db, "older_duplicate", "2024-01-01")
+    event(db, "conflict_a", "2024-02-01", "USA", "other")
+    event(db, "conflict_b", "2024-02-01", "AUS", "different")
+    publish_members(db)
+    assert state(db) == ("older", "IND", False)

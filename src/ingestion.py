@@ -25,7 +25,8 @@ def writer_lock(path):
 def connect(path):
     db = duckdb.connect(str(path), config={"threads": "2"})
     try:
-        db.execute((ROOT / "warehouse/bootstrap.sql").read_text())
+        for script in ("bootstrap.sql", "members.sql"):
+            db.execute((ROOT / "warehouse" / script).read_text())
     except BaseException:
         db.close()
         raise

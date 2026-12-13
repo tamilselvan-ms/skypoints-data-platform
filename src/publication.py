@@ -1,0 +1,89 @@
+"""Set-based event publication. The caller holds the exclusive writer lock."""
+
+from dataclasses import dataclass
+
+from src.ingestion import ROOT, transaction
+
+
+@dataclass(frozen=True)
+class Entity:
+    feed: str
+    staging: str
+    target: str
+    key: str
+    columns: tuple[str, ...]
+    tie_break: str = ""
+    eligibility: str = ""
+
+    @property
+    def stored_columns(self):
+        return (self.key, *self.columns, "is_disputed")
+
+
+MEMBERS = Entity(
+    "members", "stg.stg_members", "gold.dim_member", "member_key",
+    (
+        "member_id", "member_name", "enrollment_date", "last_flight_date", "tier_code",
+        "agent_name", "state", "country_raw", "country_code", "post_code", "dob", "is_active",
+        "member_type", "age", "stale_member", "as_of_date", "event_ts", "file_id", "source_row",
+        "record_hash",
+    ),
+)
+
+
+def prepare(db, entity):
+    selected = ", ".join(f"s.{name}" for name in (entity.key, *entity.columns))
+    db.execute(
+        (ROOT / "warehouse/prepare_publication.sql").read_text().format(
+            feed=entity.feed, key=entity.key, staging=entity.staging, target=entity.target,
+            select_columns=selected + ", false as is_disputed",
+            tie_break=entity.tie_break, eligibility=entity.eligibility,
+        )
+    )
+
+
+def merge(db, entity, target, source):
+    columns = entity.stored_columns
+    db.execute(
+        (ROOT / "warehouse/publish_merge.sql").read_text().format(
+            target=target, source=source, key=entity.key,
+            assignments=", ".join(f"{name} = s.{name}" for name in columns[1:]),
+            columns=", ".join(columns), values=", ".join(f"s.{name}" for name in columns),
+        )
+    )
+
+
+def merge_entity(db, entity):
+    db.execute(
+        f"""
+        merge into ops.event_conflicts t using batch_conflicts s
+           on t.feed = '{entity.feed}' and t.entity_key = s.{entity.key} and t.event_ts = s.event_ts
+        when not matched then insert (feed, entity_key, event_ts)
+        values ('{entity.feed}', s.{entity.key}, s.event_ts)
+        """
+    )
+    db.execute(
+        f"""
+        update {entity.target} t set is_disputed = true, updated_at = current_timestamp
+        from batch_conflicts c where t.{entity.key} = c.{entity.key}
+            and t.event_ts = c.event_ts and not t.is_disputed
+        """
+    )
+    merge(db, entity, entity.target, "select * from accepted_updates")
+
+
+def mark_published(db):
+    db.execute(
+        """
+        update ops.ingestion_audit set status = 'PUBLISHED', last_success = 'PUBLISHED',
+            updated_at = current_timestamp, error = null
+        where file_id in (select file_id from pending_files)
+        """
+    )
+
+
+def publish_members(db):
+    prepare(db, MEMBERS)
+    with transaction(db):
+        merge_entity(db, MEMBERS)
+        mark_published(db)
