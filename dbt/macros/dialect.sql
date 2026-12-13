@@ -55,14 +55,20 @@
     {%- endif -%}
 {%- endmacro %}
 
-{% macro canonical_hash(fields) -%}
-    sha256(concat(
+{% macro canonical_hash(fields, dates=[]) -%}
+    {{ 'sha2' if target.type == 'snowflake' else 'sha256' }}(concat(
     {%- for field in fields %}
+      {%- if field in dates %}
+        {%- set value = "to_char(" ~ field ~ ", 'YYYY-MM-DD')" if target.type == 'snowflake'
+                        else "strftime(" ~ field ~ ", '%Y-%m-%d')" %}
+      {%- else %}
+        {%- set value = 'cast(' ~ field ~ ' as varchar)' %}
+      {%- endif %}
       case when {{ field }} is null then '-' else concat(
-        cast(length(cast({{ field }} as varchar)) as varchar), ':', cast({{ field }} as varchar)
+        cast(length({{ value }}) as varchar), ':', {{ value }}
       ) end{{ ',' if not loop.last }}
     {%- endfor %}
-    ))
+    ){% if target.type == 'snowflake' %}, 256{% endif %})
 {%- endmacro %}
 
 {% macro json_value(column, field) -%}

@@ -41,7 +41,10 @@ with pending as (
     from flattened
 ), typed as (
     select *,
-           case when miles_type in ('INTEGER', 'BIGINT', 'UBIGINT')
+           case when miles_type in (
+                    {% if target.type == 'snowflake' %}'INTEGER', 'DECIMAL'
+                    {% else %}'BIGINT', 'UBIGINT'{% endif %}
+                )
                 and {{ matches('raw_miles', '[0-9]{1,19}') }}
                 then
                 {% if target.type == 'snowflake' %}
@@ -61,5 +64,6 @@ select {{ canonical_hash(['partner', 'txn_id']) }} as transaction_key,
        source_row, array_index, business_date, batch_id, file_name, checksum, loaded_at,
        errors, {{ array_length('errors') }} = 0 as is_valid,
        array_to_string(errors, ', ') as validation_comments,
-       {{ canonical_hash(['member_key', 'txn_date', 'miles', 'status']) }} as record_hash
+       {{ canonical_hash(['member_key', 'txn_date', 'miles', 'status'], dates=['txn_date']) }}
+           as record_hash
 from validated

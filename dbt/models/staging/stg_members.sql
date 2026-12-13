@@ -60,5 +60,6 @@ select case when member_id is not null then concat(source_system, ':', member_id
                          nullif(array_to_string(warnings, ', '), '')) as validation_comments,
        {{ canonical_hash(['member_id', 'member_name', 'enrolled', 'flight', 'tier_code',
                           'agent_name', 'state', 'country_code', 'post_code', 'birth',
-                          'is_active', 'member_type']) }} as record_hash
+                          'is_active', 'member_type'],
+                          dates=['enrolled', 'flight', 'birth']) }} as record_hash
 from validated

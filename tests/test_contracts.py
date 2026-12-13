@@ -1,7 +1,29 @@
 import json
+import hashlib
 from pathlib import Path
+from types import SimpleNamespace
+
+import duckdb
+from jinja2 import Environment
 
 FIXTURES = Path("data/fixtures")
+
+
+def test_canonical_hash_uses_native_digest_and_fixed_date_format():
+    macros = Environment().from_string(Path("dbt/macros/dialect.sql").read_text())
+    snowflake = macros.make_module({"target": SimpleNamespace(type="snowflake")})
+    sql = snowflake.canonical_hash(["birthday", "code"], dates=["birthday"])
+    assert sql.startswith("sha2(concat(")
+    assert "to_char(birthday, 'YYYY-MM-DD')" in sql
+    assert sql.endswith(", 256)")
+
+    local = macros.make_module({"target": SimpleNamespace(type="duckdb")})
+    sql = local.canonical_hash(["birthday", "code"], dates=["birthday"])
+    expected = hashlib.sha256("10:0001-02-032:é1".encode()).hexdigest()
+    with duckdb.connect() as db:
+        assert db.execute(
+            f"select {sql} from (select date '0001-02-03' as birthday, 'é1' as code)"
+        ).fetchone() == (expected,)
 
 
 def test_synthetic_member_contract():
