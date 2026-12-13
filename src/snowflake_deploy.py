@@ -87,11 +87,17 @@ def copy_query(stage, files):
 
 
 def member_raw_query():
+    allowed = FIELDS | {"post_code"}
     bindings = [
         f"'{field}', get(c.parts, array_position(to_variant('{field}'), c.headers) + 2)"
-        for field in sorted(FIELDS | {"post_code"})
+        for field in sorted(allowed)
     ]
-    return (SQL / "member_raw.sql").read_text().format(field_bindings=",\n           ".join(bindings))
+    return (SQL / "member_raw.sql").read_text().format(
+        field_bindings=",\n           ".join(bindings),
+        required_fields=", ".join(f"'{field}'" for field in sorted(FIELDS)),
+        allowed_fields=", ".join(f"'{field}'" for field in sorted(allowed)),
+        required_count=len(FIELDS), allowed_count=len(allowed),
+    )
 
 
 def register_manifest_file(db, stage, item, object_path, provenance):

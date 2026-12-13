@@ -19,3 +19,11 @@ Enrollment and flight use YYYYMMDD in the daily feed, and DOB uses MMDDYYYY. All
 Daily dates use exactly eight ASCII digits and Gregorian years 0001–9999. Year zero is invalid. AUS dates are Excel dates or YYYY-MM-DD text. IND dates must be Excel dates. USA dates must be integer MMDDYYYY, with a single leading zero restored for eligible seven-digit values. Blank or literal NULL legacy values are missing. Malformed cells remain visible in the original RAW row and receive a field-specific staging error.
 
 The local member loader recognizes a valid header-only file as a completed zero-detail delivery. A zero-byte file is structurally rejected and recorded in quarantine. Both JSON paths reject duplicate object keys at any depth. Local JSON accepts one formatted object up to 8 MiB of decoded characters, including leading whitespace, or NDJSON. An external producer must emit strict JSON as NDJSON for the cloud path. Snowflake uses native parsing, whose handling of some nonstandard JSON syntax is not assumed equivalent to Python.
+
+## Decisions still owned by the source and product teams
+
+- Confirm that the filename represents authoritative source ordering. A late file uses its source event time as a proxy. Same-time payload changes require an explicit upstream revision or a newer authoritative event. File arrival order and checksum are not revisions.
+- Confirm whether a distinct business date must be supplied. Today the filename defines the daily business date, and the explicit legacy event is normalized to UTC before deriving its business date.
+- Confirm global ID uniqueness, the legacy-to-global crosswalk and any contract that requires uniqueness of Member Name. The warehouse treats legacy namespaces as distinct and reports duplicate names diagnostically.
+- Confirm that (case-sensitive partner, transaction ID) defines a redemption and establish who can confirm an authoritative owner. Confirmation never comes from a later conflicting feed alone. Explicitly changing a published owner requires an observed unconflicted event at or above its watermark.
+- Confirm active/tier code domains, snapshot versus delta semantics, and the production input size/array expansion and publication SLA. There is no inferred member deletion and no forced choice of a historical membership join.

@@ -58,3 +58,7 @@ First ledger build materialized 100,005 distinct signatures and took 0.173434 s 
 H5 now records full authenticated manifest identity and COPY reconciliation evidence. S3 loads require a signed content-addressed manifest and matching stage URL. A successful signature check alone does not verify the object Snowflake read. Effective S3 immutability, version verification by the producer and role grants remain external controls. The authenticated-manifest, tamper, stage-binding, COPY evidence and local file permissions tests passed. No native COPY or AWS deployment was attempted.
 
 M6 gained owner-only local warehouse and lock creation, ownership incident lineage, and transactional counters for inserts, business updates, watermark-only updates and migrations. Old completed-file metrics keep null counters rather than fabricated values.
+
+## Shared contracts and verification
+
+The shared business vectors ran locally with the parser, country contract and manifest tests. **14 passed, 1 skipped**. The skipped native Snowflake case invokes the same vectors in addition to COPY, migration rollback and dbt checks. The country contract test checks every seed mapping against physical targets. Snowflake header field sets now render from the local adapter vocabulary. The unresolved source decisions and intentional input differences are documented in `docs/contracts.md` and `docs/deployment.md`.

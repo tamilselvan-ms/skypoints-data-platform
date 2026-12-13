@@ -74,3 +74,11 @@
 - Ran the demo twice. The JSON summaries matched exactly and all 10 dbt tests passed on both runs. The demo retained the latest USA member after an older AUS event and an invalid newer event. It completed a redemption and resolved an unmatched current-member join. Replay left the summary stable at 7 members, 3 redemption facts, 1 quarantined event and 0 country reconciliation errors.
 - The README bootstrap and fixture run completed both feeds and passed all 10 dbt tests. A separate end-to-end run and replay of the original workbooks reconciled 9 RAW, 8 published and 1 quarantined member, with 0 country errors. Only aggregate counts were captured.
 - Final pytest passed 37 tests and skipped 1 credential-gated Snowflake integration test. Ruff, dependency and diff checks passed. Snowflake runtime, S3 access, hosted CI and production throughput remain unverified. Public repository publication requires user authorization.
+
+## Post-audit remediation
+
+- Baseline: `3e9493b` captured seven failing synthetic audit regressions. `b37ea33` replaced the Snowflake-incompatible duplicate lookup and passed targeted DuckDB tests.
+- `42fa7de` fixed input parsing and verified the supplied workbook counts. `370074f` made pre-RAW recovery actionable and added an explicit terminal withdrawal state.
+- `d44f606` implemented transactional ownership confirmation and replay-safe conflict handling. `ee8372e` added affected-update reconciliation and negative dbt integrity regressions.
+- `e297faf` introduced the replayable event signature ledger and measured publication on the original 100,000-row history shape. `129af79` added authenticated cloud provenance, COPY evidence, local file protection and operational counters.
+- Shared DuckDB and credential-gated Snowflake business vectors now exercise the same leap-day, 90/91-day, country-migration, rejection, signed-64-bit miles and late-replay assumptions. See [audit remediation](audit-remediation.md) for execution evidence and native verification limits.

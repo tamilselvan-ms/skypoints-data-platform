@@ -50,7 +50,7 @@ def test_external_stage_requires_version():
 
 @pytest.mark.skipif(os.getenv("SKYPOINTS_SNOWFLAKE_INTEGRATION") != "1",
                     reason="requires approved disposable Snowflake database and warehouse")
-def test_snowflake_copy_dbt_and_transaction(tmp_path):
+def test_snowflake_copy_dbt_and_transaction(tmp_path, business_vectors):
     database = os.environ["SNOWFLAKE_DATABASE"]
     if not database.upper().startswith("SKYPOINTS_CI_"):
         pytest.fail("Use a fresh disposable SKYPOINTS_CI_* database")
@@ -96,6 +96,22 @@ def test_snowflake_copy_dbt_and_transaction(tmp_path):
         assert db.execute("select count(*) from gold.table_india").fetchone() == (0,)
         assert db.execute("select count(*) from gold.table_usa").fetchone() == (2,)
         assert db.execute("select count(*) from ops.country_reconciliation").fetchone() == (0,)
+        assert db.execute(
+            "select count(*) from ops.cloud_copy_files "
+            "where copy_result = 'COPIED' and actual_staged_name is not null"
+        ).fetchone() == (3,)
+
+        vector_initial = [upload(db, file) for file in business_vectors.initial]
+        load_files(db, "internal", vector_initial)
+        stage_and_publish(db)
+        business_vectors.verify(db, updated=False)
+        vector_update = [upload(db, file) for file in business_vectors.update]
+        load_files(db, "internal", vector_update)
+        stage_and_publish(db)
+        vector_late = [upload(db, file) for file in business_vectors.late]
+        load_files(db, "internal", vector_late + vector_initial + vector_update)
+        stage_and_publish(db)
+        business_vectors.verify(db, updated=True)
         dbt_command(None, "test", target="snowflake")
 
 

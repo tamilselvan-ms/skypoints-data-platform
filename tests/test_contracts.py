@@ -18,3 +18,24 @@ def test_synthetic_redemption_contract():
     doc = json.loads(next(FIXTURES.glob("*.json")).read_text())
     assert doc["feed_date"] == "20240115"
     assert {txn["status"] for txn in doc["redemptions"]} == {"PENDING", "COMPLETED"}
+
+
+def test_country_seed_routing_matches_physical_country_tables(tmp_path):
+    import csv
+
+    from src.countries import COUNTRIES
+    from src.ingestion import ROOT, connect
+
+    with (ROOT / "dbt/seeds/country_map.csv").open() as seed:
+        rows = list(csv.DictReader(seed))
+    assert len({row["alias"] for row in rows}) == len(rows)
+    assert {row["country_code"] for row in rows} == set(COUNTRIES)
+    assert all(COUNTRIES[row["country_code"]] == row["target_table"] for row in rows)
+    with connect(tmp_path / "routing.duckdb") as db:
+        tables = {
+            table for (table,) in db.execute(
+                "select table_name from information_schema.tables "
+                "where table_schema = 'gold' and table_type = 'BASE TABLE' and table_name like 'table_%'"
+            ).fetchall()
+        }
+    assert tables == set(COUNTRIES.values())

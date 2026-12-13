@@ -16,16 +16,10 @@ with lines as (
 ), valid_headers as (
     select file_id, headers
     from fields
-    where array_size(headers) in (10, 11)
+    where array_size(headers) in ({required_count}, {allowed_count})
         and array_size(headers) = array_size(array_distinct(headers))
-        and array_size(array_except(array_construct(
-            'member_name','member_id','enrollment_date','last_flight_date','tier_code',
-            'agent_name','state','country','dob','is_active'
-        ), headers)) = 0
-        and array_size(array_except(headers, array_construct(
-            'member_name','member_id','enrollment_date','last_flight_date','tier_code',
-            'agent_name','state','country','dob','is_active','post_code'
-        ))) = 0
+        and array_size(array_except(array_construct({required_fields}), headers)) = 0
+        and array_size(array_except(headers, array_construct({allowed_fields}))) = 0
 ), repeated_headers as (
     select file_id, min(line_no) as first_repeated_header
     from lines

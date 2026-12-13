@@ -9,3 +9,12 @@
 - Codex chose a transactional affected-key reconciliation check with periodic full-history dbt tests. Case tests exposed an eager dbt selection dependency that was corrected with cautious member-only selection.
 - Codex kept same-time disputes visible in OPS and separated document-level metrics from transaction-level outcomes. Verified owner-change conflicts, unresolved joins and preservation of accepted status during replay on DuckDB.
 - Reviewed Snowflake's documentation for COPY and transaction boundaries. Reused the publisher SQL and dbt business rules, with dialect-specific RAW handling, parsing and physical DDL. Cloud results remain credential-gated.
+
+## Audit remediation decisions
+
+- Codex recovered the independent probes and ran them before editing the implementation. All seven failed and were committed as regression evidence. The original implementation and review history remain intact.
+- Codex removed SELECT-list correlated EXISTS after checking Snowflake's documentation. A join over distinct signatures preserves prior duplicate classification. Offline dbt parsing was retained for model syntax verification and was not treated as native publication evidence.
+- Codex considered a sliding historical window for the publication hot path and rejected it because old duplicate signatures and same-time disputes could disappear. The committed ledger retains exact valid signatures. An instrumented synthetic profile measured both an out-of-range and in-range lookup, including a surviving sequential scan.
+- Codex kept the owner decision explicit and auditable after the first-seen conflict probe showed all later events could be stranded. A replay cannot change the confirmed owner. An authorized reassignment cannot roll the published watermark backward.
+- Codex rejected using a checksum-shaped string, file count, or an S3 version supplied by the caller as sufficient COPY evidence. The signed manifest binds the configured producer's attestation to a verified stage URL. Content verification and effective immutability remain external because the publisher intentionally has no AWS credentials.
+- Codex changed periodic integrity checks after direct GOLD corruption passed the original suite. The revised tests compare published columns with staging, and negative cases verify that the intended dbt test fails.
