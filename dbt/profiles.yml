@@ -1,0 +1,18 @@
+skypoints:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('SKYPOINTS_DB', 'skypoints.duckdb') }}"
+      schema: stg
+      threads: 1
+    snowflake:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', '') }}"
+      user: "{{ env_var('SNOWFLAKE_USER', '') }}"
+      authenticator: "{{ env_var('SNOWFLAKE_AUTHENTICATOR', 'externalbrowser') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE', '') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', '') }}"
+      database: "{{ env_var('SNOWFLAKE_DATABASE', '') }}"
+      schema: STG
+      threads: 4

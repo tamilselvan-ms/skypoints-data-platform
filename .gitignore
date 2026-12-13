@@ -22,3 +22,4 @@ data/input/
 data/output/
 *.xlsx
 *.pdf
+!dbt/profiles.yml

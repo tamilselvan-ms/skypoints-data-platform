@@ -1,0 +1,65 @@
+{% macro generate_schema_name(custom_schema_name, node) -%}
+    {{ custom_schema_name or target.schema }}
+{%- endmacro %}
+
+{% macro json_text(column, field) -%}
+    {%- if target.type == 'snowflake' -%}
+        iff(is_null_value(get({{ column }}, '{{ field }}')), null,
+            get({{ column }}, '{{ field }}')::varchar)
+    {%- else -%}
+        json_extract_string({{ column }}, '$.{{ field }}')
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro matches(value, pattern) -%}
+    {%- if target.type == 'snowflake' -%}
+        regexp_like({{ value }}, '{{ pattern }}')
+    {%- else -%}
+        regexp_full_match({{ value }}, '{{ pattern }}')
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro strict_date(value, format='YYYYMMDD') -%}
+    case when {{ matches(value, '[0-9]{8}') }} then
+        {%- if target.type == 'snowflake' %}
+            try_to_date({{ value }}, '{{ format }}')
+        {%- else %}
+            cast(try_strptime({{ value }}, '{{ "%Y%m%d" if format == "YYYYMMDD" else "%m%d%Y" }}') as date)
+        {%- endif %}
+    end
+{%- endmacro %}
+
+{% macro trimmed(value) -%}
+    nullif(regexp_replace({{ value }}, '^[[:space:]]+|[[:space:]]+$', ''
+        {%- if target.type == 'duckdb' %}, 'g'{% endif %}), '')
+{%- endmacro %}
+
+{% macro codes(expressions) -%}
+    {%- if target.type == 'snowflake' -%}
+        array_construct_compact({{ expressions | join(', ') }})
+    {%- else -%}
+        list_filter([{{ expressions | join(', ') }}], x -> x is not null)
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro array_length(value) -%}
+    {{ 'array_size' if target.type == 'snowflake' else 'len' }}({{ value }})
+{%- endmacro %}
+
+{% macro year_anniversary(value, years) -%}
+    {%- if target.type == 'snowflake' -%}
+        dateadd(year, {{ years }}, {{ value }})
+    {%- else -%}
+        ({{ value }} + ({{ years }}) * interval '1 year')
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro canonical_hash(fields) -%}
+    sha256(concat(
+    {%- for field in fields %}
+      case when {{ field }} is null then '-' else concat(
+        cast(length(cast({{ field }} as varchar)) as varchar), ':', cast({{ field }} as varchar)
+      ) end{{ ',' if not loop.last }}
+    {%- endfor %}
+    ))
+{%- endmacro %}

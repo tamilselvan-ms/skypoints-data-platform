@@ -1,0 +1,11 @@
+alias,country_code,target_table
+IND,IND,table_india
+IN,IND,table_india
+USA,USA,table_usa
+US,USA,table_usa
+AUS,AUS,table_australia
+AU,AUS,table_australia
+CAN,CAN,table_canada
+PHIL,PHL,table_philippines
+PHL,PHL,table_philippines
+UNK,UNK,table_unknown

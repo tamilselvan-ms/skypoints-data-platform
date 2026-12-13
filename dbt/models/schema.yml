@@ -1,0 +1,28 @@
+version: 2
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: members
+      - name: redemptions
+  - name: ops
+    schema: ops
+    tables:
+      - name: ingestion_audit
+seeds:
+  - name: country_map
+    columns:
+      - name: alias
+        data_tests: [not_null, unique]
+      - name: country_code
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [IND, USA, AUS, CAN, PHL, UNK]
+models:
+  - name: stg_members
+    columns:
+      - name: file_id
+        data_tests: [not_null]
+      - name: source_row
+        data_tests: [not_null]

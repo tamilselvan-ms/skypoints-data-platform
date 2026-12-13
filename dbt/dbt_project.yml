@@ -1,0 +1,14 @@
+name: skypoints
+version: '1.0'
+config-version: 2
+profile: skypoints
+model-paths: [models]
+seed-paths: [seeds]
+macro-paths: [macros]
+test-paths: [tests]
+models:
+  skypoints:
+    +schema: stg
+seeds:
+  skypoints:
+    +schema: ref

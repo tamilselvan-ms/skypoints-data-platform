@@ -14,3 +14,10 @@
 - Adapter tests initially failed collection before implementation. Final pytest passed 7 tests, Ruff passed. The three supplied workbooks loaded twice in a temporary DuckDB database and retained 9 rows (3 per source), with the impossible AUS date traceable.
 - File identity includes source, feed, business date, event time and SHA-256. RAW and its durable audit checkpoint commit together. The local writer uses a process-level file lock.
 - Next checkpoint applies dbt validations and derived attributes. Native cloud bulk loading follows the Snowflake deployment scripts.
+
+## M3 · dbt member staging
+
+- Prior checkpoint: `115c530`. Added incremental dbt staging, country seed, structured reasons, business hashes and quarantine with RAW lineage.
+- The first dbt build caught a DuckDB array-function difference. The dialect macro corrected it. Pytest passed 17 cases and Ruff passed. dbt completed all 9 operations against the actual workbooks and produced 8 valid rows and 1 INVALID_ENROLLMENT quarantine.
+- Birthday and 89/90/91-day decisions are tested, including February 29. Rebuilding a pending file before the audit advances preserves unique occurrences.
+- Next checkpoint publishes latest valid members, then adds atomic physical targets.
