@@ -73,6 +73,22 @@ def merge(db, entity, target, source):
     )
 
 
+def reconcile_updates(db, entity, work_table):
+    mismatches = " or ".join(
+        f"t.{column} is distinct from s.{column}" for column in entity.stored_columns[1:]
+    )
+    if db.execute(
+        f"""
+        select s.{entity.key}
+        from {work_table} s left join {entity.target} t on t.{entity.key} = s.{entity.key}
+        group by s.{entity.key}
+        having count(t.{entity.key}) <> 1 or sum(case when {mismatches} then 1 else 0 end) > 0
+        limit 1
+        """
+    ).fetchone():
+        raise RuntimeError(f"Published {entity.feed} do not reconcile to selected occurrences")
+
+
 def merge_entity(db, entity):
     conflicts = f"select {entity.key}, event_ts from batch_conflicts"
     disputes = conflicts
@@ -100,6 +116,7 @@ def merge_entity(db, entity):
         """
     )
     merge(db, entity, entity.target, "select * from accepted_updates")
+    reconcile_updates(db, entity, "accepted_updates")
 
 
 def mark_published(db):

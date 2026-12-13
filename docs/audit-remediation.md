@@ -37,3 +37,5 @@ H1, M1, M2 and M3 have permanent regressions. The supplied workbook load returne
 M4 now exits nonzero when registered files still require RAW and the original input was not supplied. The operator can explicitly abandon withdrawn discoveries while leaving their audit rows intact. The CLI regression plus existing recovery tests returned **4 passed**.
 
 H2 has a durable owner-confirmation operation, occurrence lineage and replay-safe confirmed ownership. The DuckDB regression covers a first-seen mixed-owner conflict, rollback during confirmation, authorized publication, rejection at the same timestamp, and replay. Targeted publication tests returned **11 passed**. Snowflake execution remains pending.
+
+H4 now compares entity keys, source lineage, timestamps, derived columns and business payloads with staging and detects missing or duplicate redemption document/occurrence identifiers. Affected updates reconcile inside the publication transaction. The targeted suite returned **23 passed**, including six corrupted-GOLD cases that each fail the intended dbt test.

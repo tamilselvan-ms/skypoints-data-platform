@@ -4,6 +4,9 @@ Run with the checkout's Python and PYTHONPATH pointing at the checkout.
 Each assertion expresses the expected invariant and can fail on the audited code.
 """
 import json
+import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -146,21 +149,39 @@ def test_owner_resolution_has_bounded_recovery(tmp_path):
             resolve_owner(con, key, "SKYPOINTS:R2", "reviewer", "Do not overwrite")
 
 
-def test_dbt_detects_gold_payload_drift_even_with_unchanged_hash(tmp_path):
-    db = tmp_path / "test.duckdb"
+@pytest.fixture(scope="module")
+def published_fixture(tmp_path_factory):
+    db = tmp_path_factory.mktemp("audit-integrity") / "original.duckdb"
     run(db, [FileSpec.from_path(path) for path in sorted((ROOT / "data/fixtures").glob("SKYPOINTS_*"))])
+    dbt_command(db, "test")
+    return db
+
+
+@pytest.mark.parametrize("statements", [
+    ("update gold.dim_member set age = 999 where member_key = 'SKYPOINTS:0001'",),
+    (
+        "update gold.dim_member set member_name = 'Drifted' where member_key = 'SKYPOINTS:0001'",
+        "update gold.table_india set member_name = 'Drifted' where member_key = 'SKYPOINTS:0001'",
+    ),
+    ("update gold.fact_redemption set miles = 0, status = 'PENDING' where txn_id = 'SYN001'",),
+    ("update gold.fact_redemption set event_ts = '2024-01-01' where txn_id = 'SYN001'",),
+    ("update gold.fact_redemption set array_index = 999 where txn_id = 'SYN001'",),
+    ("update gold.fact_redemption set partner = 'Wrong' where txn_id = 'SYN001'",),
+])
+def test_dbt_detects_gold_payload_drift_even_with_unchanged_hash(
+    tmp_path, published_fixture, statements
+):
+    db = tmp_path / "test.duckdb"
+    shutil.copyfile(published_fixture, db)
     with connect(db) as con:
-        for table in ("gold.dim_member", "gold.table_india"):
-            con.execute(f"update {table} set member_name = 'Drifted name' where member_key = 'SKYPOINTS:0001'")
-        con.execute("update gold.fact_redemption set miles = 0 where txn_id = 'SYN001'")
-    import subprocess
-    with pytest.raises(subprocess.CalledProcessError):
-        dbt_command(db, "test")
+        for statement in statements:
+            con.execute(statement)
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        dbt_command(db, "test", "--select", "published_lineage_is_valid")
+    assert failure.value.returncode == 1
 
 
 def test_cli_resume_surfaces_unrecoverable_discovered_batch(tmp_path, monkeypatch):
-    import subprocess
-    import sys
     from src import ingestion
 
     source = tmp_path / "source"
