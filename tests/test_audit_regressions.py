@@ -44,7 +44,17 @@ def document(day, member="R1", **extra):
 def test_empty_member_file_requires_header(tmp_path):
     db = tmp_path / "test.duckdb"
     run(db, [member_file(tmp_path, "20240115_000000", "")])
-    assert scalar(db, "select status from ops.ingestion_audit") != "COMPLETED"
+    assert scalar(db, "select status from ops.ingestion_audit") == "REJECTED"
+    assert scalar(db, "select structural_error from stg.quarantine_members") == "EMPTY_MEMBER_FILE"
+
+
+def test_valid_member_header_without_details_is_complete(tmp_path):
+    source = next((ROOT / "data/fixtures").glob("*.dat"))
+    header = source.read_text().splitlines()[0]
+    db = tmp_path / "test.duckdb"
+    run(db, [member_file(tmp_path, "20240115_000000", header + "\n")])
+    assert scalar(db, "select status from ops.ingestion_audit") == "COMPLETED"
+    assert scalar(db, "select count(*) from raw.members") == 0
 
 
 def test_duplicate_json_member_key_is_quarantined(tmp_path):

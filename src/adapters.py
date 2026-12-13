@@ -5,7 +5,6 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from itertools import chain
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -32,6 +31,7 @@ FIELDS = {
 }
 INVALID_BYTES = re.compile(r"[\udc80-\udcff]")
 FILE_PATTERN = re.compile(r"SKYPOINTS_(MEMBER|REDEMPTION)_(\d{8})_(\d{6})\.(dat|json)")
+PRETTY_JSON_LIMIT = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -89,6 +89,7 @@ class Record:
 
 def member_flat(stream):
     fields = None
+    line_number = 0
     for line_number, line in enumerate(stream, 1):
         raw = line.rstrip("\r\n")
         if INVALID_BYTES.search(raw):
@@ -113,26 +114,30 @@ def member_flat(stream):
             yield Record(line_number, raw, dict(zip(fields, values, strict=True)))
             continue
         yield Record(line_number, raw, error=error)
+    if line_number == 0:
+        yield Record(1, "", error="EMPTY_MEMBER_FILE")
 
 
 def legacy_date(value, country, field):
-    if isinstance(value, date):
-        return value.strftime("%m%d%Y" if field == "dob" else "%Y%m%d")
-    if country == "USA" and type(value) is int and 1_000_000 <= value <= 99_999_999:
-        try:
-            return datetime.strptime(f"{value:08d}", "%m%d%Y").strftime("%Y%m%d")
-        except ValueError:
-            return f"INVALID:{value}"
     if isinstance(value, str):
         value = value.strip()
-        if value.upper() == "NULL":
-            return None
-        if country == "AUS" and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-            try:
-                return date.fromisoformat(value).strftime("%m%d%Y" if field == "dob" else "%Y%m%d")
-            except ValueError:
-                return value
-    return value
+    if value is None or isinstance(value, str) and value.upper() in {"", "NULL"}:
+        return None
+    try:
+        if country == "USA" and type(value) is int and 1_000_000 <= value <= 99_999_999:
+            parsed = datetime.strptime(f"{value:08d}", "%m%d%Y").date()
+        elif country != "USA" and isinstance(value, date):
+            parsed = value
+        elif country == "AUS" and isinstance(value, str) and re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value
+        ):
+            parsed = date.fromisoformat(value)
+        else:
+            return f"INVALID:{value}"
+    except ValueError:
+        return f"INVALID:{value}"
+    year, month, day = f"{parsed.year:04}", f"{parsed.month:02}", f"{parsed.day:02}"
+    return month + day + year if field == "dob" else year + month + day
 
 
 def legacy_excel(spec):
@@ -171,33 +176,60 @@ def escaped_text(value):
     return value.encode("utf-8", errors="backslashreplace").decode("utf-8")
 
 
+class DuplicateJSONKey(ValueError):
+    pass
+
+
+def strict_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise DuplicateJSONKey
+        result[key] = value
+    return result
+
+
+def reject_json_constant(_token):
+    raise ValueError("Non-JSON constant")
+
+
 def redemption_record(number, raw):
     if INVALID_BYTES.search(raw):
         return Record(number, escaped_text(raw), error="INVALID_UTF8")
+    try:
+        json.loads(raw, object_pairs_hook=strict_object, parse_constant=reject_json_constant)
+    except DuplicateJSONKey:
+        return Record(number, raw, error="DUPLICATE_JSON_KEY")
+    except (ValueError, RecursionError):
+        return Record(number, raw, error="INVALID_JSON")
     return Record(number, raw)
 
 
 def redemption_documents(stream):
-    limit = 8 * 1024 * 1024
-    first = stream.readline()
-    if first.lstrip().startswith("{"):
+    remaining = PRETTY_JSON_LIMIT
+    first = stream.readline(remaining + 1)
+    while first and not first.strip() and len(first) <= remaining:
+        remaining -= len(first)
+        first = stream.readline(remaining + 1)
+    if len(first) <= remaining and first.lstrip().startswith("{"):
         try:
             json.loads(first)
-        except ValueError:
+        except (ValueError, RecursionError):
             # Accept a small pretty-printed object while keeping NDJSON streaming.
-            rest = stream.read(limit + 1)
-            if len(first) + len(rest) <= limit:
+            rest = stream.read(remaining - len(first) + 1)
+            if len(first) + len(rest) <= remaining:
                 try:
                     document = json.loads(first + rest)
-                except ValueError:
+                except (ValueError, RecursionError):
                     pass
                 else:
                     if isinstance(document, dict):
-                        yield redemption_record(1, first + rest)
+                        stream.seek(0)
+                        raw_length = PRETTY_JSON_LIMIT - remaining + len(first) + len(rest)
+                        yield redemption_record(1, stream.read(raw_length))
                         return
-            stream.seek(0)
-            first = stream.readline()
-    for number, line in enumerate(chain([first], stream), 1):
+    stream.seek(0)
+    for number, line in enumerate(stream, 1):
         if line.strip():
             yield redemption_record(number, line.rstrip("\r\n"))
 

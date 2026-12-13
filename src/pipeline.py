@@ -55,8 +55,11 @@ def run(path, specs, *, fault=None):
                         raise
             db.execute(
                 """
-                update ops.ingestion_audit set status = 'COMPLETED', last_success = 'COMPLETED',
-                    error = null, updated_at = current_timestamp
+                update ops.ingestion_audit
+                set status = case when file_id in (
+                        select file_id from raw.members where structural_error = 'EMPTY_MEMBER_FILE'
+                    ) then 'REJECTED' else 'COMPLETED' end,
+                    last_success = 'COMPLETED', error = null, updated_at = current_timestamp
                 where last_success = 'PUBLISHED'
                 """
             )

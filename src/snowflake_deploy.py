@@ -201,7 +201,10 @@ def commit_raw(db):
             )
             select a.file_id, c.line_no, a.source_system, a.file_name, a.checksum, a.business_date,
                    a.event_ts, a.batch_id, coalesce(c.original_record, ''),
-                   try_parse_json(c.original_record), null
+                   try_parse_json(c.original_record, 's'),
+                   case when try_parse_json(c.original_record, 's') is null
+                             and try_parse_json(c.original_record, 'd') is not null
+                        then 'DUPLICATE_JSON_KEY' end
             from copy_buffer c join load_manifest m on c.staged_name = m.staged_name
             join ops.ingestion_audit a on m.file_id = a.file_id
             where a.last_success = 'DISCOVERED' and a.feed = 'redemptions'

@@ -20,7 +20,8 @@
 {%- endmacro %}
 
 {% macro strict_date(value, format='YYYYMMDD') -%}
-    case when {{ matches(value, '[0-9]{8}') }} then
+    case when {{ matches(value, '[0-9]{8}') }}
+          and substr({{ value }}, {{ 1 if format == 'YYYYMMDD' else 5 }}, 4) <> '0000' then
         {%- if target.type == 'snowflake' %}
             try_to_date({{ value }}, '{{ format }}')
         {%- else %}

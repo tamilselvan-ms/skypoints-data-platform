@@ -51,7 +51,7 @@ def test_legacy_layout(tmp_path, country):
         )
     record, = records(spec)
     assert record.payload["enrollment_date"] == {
-        "AUS": "2021-13-13", "IND": "20210101", "USA": "20210101",
+        "AUS": "INVALID:2021-13-13", "IND": "20210101", "USA": "20210101",
     }[country]
     assert record.payload.get("dob") is None
 
@@ -82,3 +82,15 @@ def test_invalid_utf8_is_structurally_rejected(tmp_path):
     record, = records(FileSpec.from_path(path))
     assert record.error == "INVALID_UTF8"
     assert r"Invalid\udcff" in record.original
+
+
+@pytest.mark.parametrize("raw", [
+    '{"member_id":"R1","member_id":"R2","redemptions":[]}',
+    '{"member_id":"R1","redemptions":[{"txn_id":"T1","txn_id":"T2"}]}',
+    '{"member_id":"R1","redemptions":[{"txn_id":"T1","t\\u0078n_id":"T2"}]}',
+])
+def test_duplicate_json_keys_are_retained(raw, tmp_path):
+    path = tmp_path / "SKYPOINTS_REDEMPTION_20240115_000000.json"
+    path.write_text(raw)
+    record, = records(FileSpec.from_path(path))
+    assert (record.source_row, record.original, record.error) == (1, raw, "DUPLICATE_JSON_KEY")
