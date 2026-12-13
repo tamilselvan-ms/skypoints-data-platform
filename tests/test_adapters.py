@@ -1,0 +1,62 @@
+from datetime import datetime
+
+import pytest
+from openpyxl import Workbook
+
+from src.adapters import LEGACY, FileSpec, records
+from src.ingestion import connect, ingest, writer_lock
+
+HEADER = (
+    "|H|Member_Name|Member_Id|Enrollment_Date|Last_Flight_Date|Tier_Code|"
+    "Agent_Name|State|Country|DOB|Is_Active"
+)
+DETAIL = "|D|Synthetic|0001|20200101||GLD|||IN||A"
+
+
+def test_flat_layout_and_rejects(tmp_path):
+    path = tmp_path / "SKYPOINTS_MEMBER_20240115_000000.dat"
+    path.write_text(f"{HEADER}\n{DETAIL}\n|D|broken\n")
+    valid, invalid = list(records(FileSpec.from_path(path)))
+    assert valid.payload["member_id"] == "0001"
+    assert valid.source_row == 2
+    assert invalid.error == "DETAIL_FIELD_COUNT"
+    assert invalid.original == "|D|broken"
+
+
+@pytest.mark.parametrize("country", ["AUS", "IND", "USA"])
+def test_legacy_layout(tmp_path, country):
+    path = tmp_path / f"{country}.xlsx"
+    book = Workbook()
+    sheet = book.active
+    sheet.append(list(LEGACY[country]))
+    enrollment = {
+        "AUS": "2021-13-13",
+        "IND": datetime(2021, 1, 1),
+        "USA": 1012021,
+    }[country]
+    row = {
+        "member_id": 1, "member_name": "Synthetic", "enrollment_date": enrollment,
+        "dob": "NULL", "member_type": "Individual",
+    }
+    sheet.append([row.get(field) for field in LEGACY[country].values()])
+    book.save(path)
+    event = datetime(2024, 1, 15)
+    spec = FileSpec.from_path(path, event)
+    with connect(tmp_path / "test.duckdb") as db:
+        first = ingest(db, spec)
+        assert ingest(db, spec) == first
+        assert db.execute("select count(*) from raw.members").fetchone() == (1,)
+        assert db.execute("select source_system from raw.members").fetchone() == (
+            f"LEGACY_{country}",
+        )
+    record, = records(spec)
+    assert record.payload["enrollment_date"] == {
+        "AUS": "2021-13-13", "IND": "20210101", "USA": "20210101",
+    }[country]
+    assert record.payload.get("dob") is None
+
+
+def test_writer_lock(tmp_path):
+    path = tmp_path / "test.duckdb"
+    with writer_lock(path), pytest.raises(BlockingIOError), writer_lock(path):
+        pytest.fail("concurrent writer acquired lock")

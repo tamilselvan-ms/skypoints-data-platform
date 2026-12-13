@@ -1,0 +1,55 @@
+create schema if not exists raw;
+create schema if not exists stg;
+create schema if not exists gold;
+create schema if not exists ref;
+create schema if not exists ops;
+
+create table if not exists ops.ingestion_audit (
+    file_id varchar primary key,
+    source_system varchar not null,
+    feed varchar not null,
+    file_name varchar not null,
+    source_version varchar,
+    checksum varchar not null,
+    business_date date not null,
+    event_ts timestamp not null,
+    batch_id varchar not null,
+    status varchar not null,
+    last_success varchar not null,
+    attempts integer not null,
+    raw_count bigint,
+    error varchar,
+    updated_at timestamptz default current_timestamp
+);
+
+create table if not exists raw.members (
+    file_id varchar not null,
+    source_row bigint not null,
+    source_system varchar not null,
+    file_name varchar not null,
+    checksum varchar not null,
+    business_date date not null,
+    event_ts timestamp not null,
+    batch_id varchar not null,
+    raw_record varchar not null,
+    raw_payload json,
+    structural_error varchar,
+    loaded_at timestamptz default current_timestamp,
+    primary key (file_id, source_row)
+);
+
+create table if not exists raw.redemptions (
+    file_id varchar not null,
+    source_row bigint not null,
+    source_system varchar not null,
+    file_name varchar not null,
+    checksum varchar not null,
+    business_date date not null,
+    event_ts timestamp not null,
+    batch_id varchar not null,
+    raw_record varchar not null,
+    raw_payload json,
+    structural_error varchar,
+    loaded_at timestamptz default current_timestamp,
+    primary key (file_id, source_row)
+);
