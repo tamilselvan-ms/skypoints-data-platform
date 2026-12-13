@@ -27,6 +27,25 @@ def txn(key="SYN002", **changes):
     }
 
 
+def test_empty_deliveries_are_rejected_and_empty_array_is_valid(tmp_path):
+    path = tmp_path / "test.duckdb"
+    empty = redemption(tmp_path, "20240115", [""])
+    whitespace = redemption(tmp_path, "20240116", [" \n\t"])
+    valid = redemption(tmp_path, "20240117", [document("0001", "20240117")])
+    run(path, [empty, whitespace, valid])
+    run(path, [empty, whitespace, valid])
+    with connect(path) as db:
+        assert db.execute("""
+            select status, last_success, error, raw_count, valid_documents, rejected_documents
+            from ops.ingestion_audit join ops.file_metrics using (file_id) order by business_date
+        """).fetchall() == [
+            ("REJECTED", "COMPLETED", "EMPTY_REDEMPTION_FILE", 1, 0, 1),
+            ("REJECTED", "COMPLETED", "EMPTY_REDEMPTION_FILE", 1, 0, 1),
+            ("COMPLETED", "COMPLETED", None, 1, 1, 0),
+        ]
+        assert db.execute("select count(*) from gold.fact_redemption").fetchone() == (0,)
+
+
 def test_redemption_validation_order_and_late_member(tmp_path):
     db_path = tmp_path / "test.duckdb"
     sample = FileSpec.from_path(next(FIXTURES.glob("*.json")))

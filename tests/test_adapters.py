@@ -56,6 +56,26 @@ def test_legacy_layout(tmp_path, country):
     assert record.payload.get("dob") is None
 
 
+def test_legacy_workbook_rejects_formula_error_and_boolean_id(tmp_path):
+    path = tmp_path / "IND.xlsx"
+    book = Workbook()
+    sheet = book.active
+    sheet.append(list(LEGACY["IND"]))
+    for identifier, name in [("=1+1", "Synthetic"), (2, "#REF!"), (True, "Synthetic"),
+                             ("0004", "Valid")]:
+        sheet.append([identifier, name, None, "GLD", datetime(2021, 1, 1), None, None])
+    book.save(path)
+
+    formula, error, boolean, valid = records(FileSpec.from_path(path, datetime(2024, 1, 1)))
+    assert [(r.source_row, r.error, r.payload) for r in (formula, error, boolean)] == [
+        (2, "INVALID_EXCEL_CELL_MEMBER_ID", None),
+        (3, "INVALID_EXCEL_CELL_MEMBER_NAME", None),
+        (4, "INVALID_EXCEL_CELL_MEMBER_ID", None),
+    ]
+    assert "=1+1" in formula.original and "#REF!" in error.original
+    assert valid.payload["member_id"] == "0004"
+
+
 def test_writer_lock(tmp_path):
     path = tmp_path / "test.duckdb"
     with writer_lock(path), pytest.raises(BlockingIOError), writer_lock(path):

@@ -68,11 +68,20 @@ def run(path, specs, *, fault=None, require_complete=False):
             db.execute(
                 """
                 update ops.ingestion_audit
-                set status = case when file_id in (
-                        select file_id from raw.members where structural_error = 'EMPTY_MEMBER_FILE'
-                    ) then 'REJECTED' else 'COMPLETED' end,
-                    last_success = 'COMPLETED', error = null, updated_at = current_timestamp
-                where last_success = 'PUBLISHED'
+                set status = case when empty_delivery.reason is not null
+                                  then 'REJECTED' else 'COMPLETED' end,
+                    last_success = 'COMPLETED', error = empty_delivery.reason,
+                    updated_at = current_timestamp
+                from (
+                    select a.file_id, coalesce(m.structural_error, r.structural_error) as reason
+                    from ops.ingestion_audit a
+                    left join raw.members m on m.file_id = a.file_id and m.source_row = 1
+                        and m.structural_error = 'EMPTY_MEMBER_FILE'
+                    left join raw.redemptions r on r.file_id = a.file_id and r.source_row = 1
+                        and r.structural_error = 'EMPTY_REDEMPTION_FILE'
+                    where a.last_success = 'PUBLISHED'
+                ) empty_delivery
+                where ingestion_audit.file_id = empty_delivery.file_id
                 """
             )
             if require_complete:

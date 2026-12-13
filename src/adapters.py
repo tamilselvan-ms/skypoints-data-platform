@@ -147,12 +147,13 @@ def legacy_excel(spec):
     try:
         if len(book.worksheets) != 1:
             raise ValueError("Expected exactly one sheet")
-        iterator = book.worksheets[0].values
-        header = next(iterator, ())
+        iterator = book.worksheets[0].iter_rows()
+        header = tuple(cell.value for cell in next(iterator, ()))
         valid_header = len(header) == len(mapping) and set(header) == set(mapping)
         if not valid_header:
             yield Record(1, json.dumps(header, default=str), error="UNEXPECTED_HEADER")
-        for number, values in enumerate(iterator, 2):
+        for number, cells in enumerate(iterator, 2):
+            values = tuple(cell.value for cell in cells)
             if all(value is None for value in values):
                 continue
             raw = json.dumps(dict(zip(header, values)), default=str) if valid_header else (
@@ -162,12 +163,17 @@ def legacy_excel(spec):
                 yield Record(number, raw, error="MISSING_VALID_HEADER")
                 continue
             normalized = {"country": country}
-            for label, value in zip(header, values, strict=True):
+            for label, cell in zip(header, cells, strict=True):
                 field = mapping[label]
+                value = cell.value
+                if cell.data_type in {"f", "e"} or (field == "member_id" and type(value) is bool):
+                    yield Record(number, raw, error=f"INVALID_EXCEL_CELL_{field.upper()}")
+                    break
                 if field in {"dob", "enrollment_date", "last_flight_date"}:
                     value = legacy_date(value, country, field)
                 normalized[field] = value
-            yield Record(number, raw, normalized)
+            else:
+                yield Record(number, raw, normalized)
     finally:
         book.close()
 
@@ -229,9 +235,13 @@ def redemption_documents(stream):
                         yield redemption_record(1, stream.read(raw_length))
                         return
     stream.seek(0)
+    has_document = False
     for number, line in enumerate(stream, 1):
         if line.strip():
+            has_document = True
             yield redemption_record(number, line.rstrip("\r\n"))
+    if not has_document:
+        yield Record(1, "", error="EMPTY_REDEMPTION_FILE")
 
 
 def records(spec):
