@@ -27,3 +27,9 @@
 - Prior checkpoint: `d898c16`. Set-based publication compares event time, advances unchanged watermarks, skips invalid candidates and detects conflicts against durable staged history.
 - Pytest passed 20 cases, including same-time conflicts across batches and newer authoritative corrections. Ruff and diff checks passed.
 - Next checkpoint adds physical targets and verifies atomic migration.
+
+## M4b · Atomic physical routing
+
+- Prior checkpoint: `0df6903`. Added six physical targets and exact affected-key reconciliation. Canonical updates, old-target deletions, destination writes, conflicts and the publication marker use one transaction.
+- Pytest passed 22 cases. The injected failure after deletion restored the canonical row, old target and STAGED checkpoint. Retry selected USA over the intermediate AUS event and matched every canonical column. Unknown routing passed. Ruff and diff checks passed.
+- Next checkpoint validates and publishes redemption documents and transactions.

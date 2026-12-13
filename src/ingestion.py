@@ -23,10 +23,14 @@ def writer_lock(path):
 
 
 def connect(path):
+    from src.countries import bootstrap_countries
+    from src.publication import COUNTRY_COLUMNS
+
     db = duckdb.connect(str(path), config={"threads": "2"})
     try:
         for script in ("bootstrap.sql", "members.sql"):
             db.execute((ROOT / "warehouse" / script).read_text())
+        bootstrap_countries(db, COUNTRY_COLUMNS)
     except BaseException:
         db.close()
         raise

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from src.countries import delete_previous_countries, prepare_moves, publish_countries
 from src.ingestion import ROOT, transaction
 
 
@@ -29,6 +30,8 @@ MEMBERS = Entity(
         "record_hash",
     ),
 )
+
+COUNTRY_COLUMNS = (*MEMBERS.stored_columns, 'created_at', 'updated_at')
 
 
 def prepare(db, entity):
@@ -82,8 +85,13 @@ def mark_published(db):
     )
 
 
-def publish_members(db):
+def publish_members(db, fault=None):
     prepare(db, MEMBERS)
+    prepare_moves(db)
     with transaction(db):
         merge_entity(db, MEMBERS)
+        delete_previous_countries(db)
+        if fault:
+            fault("after_country_delete")
+        publish_countries(db, COUNTRY_COLUMNS)
         mark_published(db)

@@ -79,3 +79,38 @@ def test_conflict_in_batch_and_identical_duplicate(db):
     event(db, "conflict_b", "2024-02-01", "AUS", "different")
     publish_members(db)
     assert state(db) == ("older", "IND", False)
+
+
+def test_atomic_migration_and_retry(db):
+    event(db, "initial", "2024-01-01")
+    publish_members(db)
+    event(db, "intermediate", "2024-01-02", "AUS", "intermediate")
+    event(db, "move", "2024-01-03", "USA", "move", name="Moved")
+
+    def fail(step):
+        if step == "after_country_delete":
+            assert db.execute("select count(*) from gold.table_india").fetchone() == (0,)
+            raise RuntimeError("injected rollback")
+
+    with pytest.raises(RuntimeError, match="injected rollback"):
+        publish_members(db, fault=fail)
+    assert state(db) == ("initial", "IND", False)
+    assert db.execute("select member_name from gold.table_india").fetchall() == [("Synthetic",)]
+    assert db.execute("select last_success from ops.ingestion_audit where file_id = 'move'").fetchone() == (
+        "STAGED",
+    )
+
+    publish_members(db)
+    assert state(db) == ("move", "USA", False)
+    assert db.execute("select * from gold.table_india").fetchall() == []
+    assert db.execute("select * from gold.table_australia").fetchall() == []
+    assert db.execute("select * from gold.table_usa").fetchall() == db.execute(
+        "select * from gold.dim_member"
+    ).fetchall()
+
+
+def test_unknown_country_target_and_exactly_one_copy(db):
+    event(db, "unknown", "2024-01-01", "UNK")
+    publish_members(db)
+    assert db.execute("select country_code from gold.table_unknown").fetchall() == [("UNK",)]
+    assert db.execute("select * from ops.country_reconciliation").fetchall() == []
