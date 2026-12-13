@@ -40,3 +40,8 @@
 - Pytest passed 24 cases and Ruff passed. A synthetic CLI run executed 14 dbt operations and completed both feeds. Tests verified two sample facts, duplicate collapse, stale-status replay protection, rejected miles/parents, a changing-owner conflict and late member resolution.
 - Miles accept nonnegative JSON integer tokens up to signed 64-bit range. Registration, staging, publication and completion are resumable via the local pipeline.
 - Next checkpoint expands recovery coverage and publishes per-file reconciliation metrics.
+
+## M6a · Recovery regression tests
+
+- Prior checkpoint: `7520623`. Three new recovery tests passed. Failure after RAW resumes without requiring the original input. Failure after publication retains GOLD unchanged on retry. Same content on distinct dates and same-name correction preserve independent file identities.
+- Next checkpoint verifies count reconciliation and protects checksum lineage against input changes during a local load.
