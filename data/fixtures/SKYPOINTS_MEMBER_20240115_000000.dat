@@ -1,0 +1,7 @@
+|H|Member_Name|Member_Id|Enrollment_Date|Last_Flight_Date|Tier_Code|Agent_Name|State|Country|Post_Code|DOB|Is_Active
+|D|Test India|0001|20200101|20231017|GLD||TN|IN|00123|02292000|A
+|D|Test USA|0002|20200101||SLV||CA|US|||A
+|D|Test Australia|0003|20200101||GLD||VIC|AU|||A
+|D|Test Canada|0004|20200101||PLT||ON|CAN|||A
+|D|Test Philippines|0005|20200101||GLD||NCR|PHIL|||A
+|D|Test Unknown|0006|20200101|||||ZZ|||A

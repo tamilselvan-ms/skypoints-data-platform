@@ -1,0 +1,15 @@
+# Source contracts
+
+| Source | Observed layout and traps |
+| --- | --- |
+| AUS | Unique ID, Member Name, Tier Type, Date of Birth, Date of Enrollment, Date of Flight. Native Excel dates, literal NULL DOB and impossible enrollment date 2021-13-13. |
+| IND | ID, Name, DOB, TierCode, EnrollmentDate, Individual or Corporate, Flight Date. Native Excel dates. Preserve member type in RAW. |
+| USA | ID, Name, TierCode, EnrollmentDate, FlightDate. Integer MMDDYYYY dates, missing DOB by design. Left-pad eligible seven-digit numerics only. |
+| Daily member | Leading pipe, H header, D detail. Header drives field mapping. Ten fields in sample, eleven when Post_Code is present. Preserve leading zeroes in identifiers and postcode. |
+| Daily redemption | JSON object or NDJSON, with member_id, feed_date and redemptions array. Each transaction has txn_id, txn_date, partner, miles_redeemed and status. |
+
+The three workbooks each contain IDs 1–3 and three rows. These are nine source occurrences and nine distinct legacy member keys before validation. Expected RAW counts are three each. The impossible AUS enrollment must quarantine. The sample redemption document produces two occurrences.
+
+Daily file names follow `SKYPOINTS_MEMBER_YYYYMMDD_HHMMSS.dat` and `SKYPOINTS_REDEMPTION_YYYYMMDD_HHMMSS.json`. Date and time are UTC source-order proxies. Legacy files require explicit business date and event ordering. Delta feeds imply no deletion from absence. Multiple payloads at the same key and event time require review. Corrected files require a newer authoritative event time for automatic replacement.
+
+Enrollment and flight use YYYYMMDD in the daily feed, and DOB uses MMDDYYYY. All business comparisons use file business date. Country aliases cover IN/IND, US/USA, AU/AUS, CAN, PHIL/PHL and UNK. Unknown codes route to UNK with a warning. Postcode holds up to five digits as text. Tier and active domains remain unconfirmed.
