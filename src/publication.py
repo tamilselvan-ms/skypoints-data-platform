@@ -84,11 +84,12 @@ def merge_entity(db, entity):
         values ('{entity.feed}', s.{entity.key}, s.event_ts)
         """
     )
+    target_name = entity.target.rsplit(".", 1)[-1]
     db.execute(
         f"""
-        update {entity.target} t set is_disputed = true, updated_at = current_timestamp
-        from batch_conflicts c where t.{entity.key} = c.{entity.key}
-            and t.event_ts = c.event_ts and not t.is_disputed
+        update {entity.target} set is_disputed = true, updated_at = current_timestamp
+        from batch_conflicts c where {target_name}.{entity.key} = c.{entity.key}
+            and {target_name}.event_ts = c.event_ts and not {target_name}.is_disputed
         """
     )
     merge(db, entity, entity.target, "select * from accepted_updates")

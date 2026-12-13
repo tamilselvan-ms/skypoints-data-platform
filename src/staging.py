@@ -8,11 +8,13 @@ from tempfile import TemporaryDirectory
 from src.ingestion import ROOT
 
 
-def dbt_command(path, *arguments):
-    env = {**os.environ, "SKYPOINTS_DB": str(path.resolve()), "DBT_SEND_ANONYMOUS_USAGE_STATS": "false"}
+def dbt_command(path, *arguments, target="local"):
+    env = {**os.environ, "DBT_SEND_ANONYMOUS_USAGE_STATS": "false"}
+    if path is not None:
+        env["SKYPOINTS_DB"] = str(path.resolve())
     command = [
         sys.executable, "-c", "from dbt.cli.main import cli; cli()", *arguments,
-        "--project-dir", str(ROOT / "dbt"), "--profiles-dir", str(ROOT / "dbt"),
+        "--target", target, "--project-dir", str(ROOT / "dbt"), "--profiles-dir", str(ROOT / "dbt"),
     ]
     with TemporaryDirectory(prefix="skypoints-dbt-") as directory:
         env.update(DBT_TARGET_PATH=directory, DBT_LOG_PATH=directory)

@@ -22,12 +22,10 @@ def reconciliation(columns, affected=False):
     )
 
 
-def bootstrap_countries(db, columns):
+def bootstrap_countries(db, columns, *, snowflake=False):
     for table in COUNTRIES.values():
-        db.execute(
-            f"create table if not exists gold.{table} as "
-            "select * from gold.dim_member where false"
-        )
+        layout = "like gold.dim_member" if snowflake else "as select * from gold.dim_member where false"
+        db.execute(f"create table if not exists gold.{table} {layout}")
     union = " union all ".join(
         f"select {', '.join(columns)}, '{code}' as target_country from gold.{table}"
         for code, table in COUNTRIES.items()
@@ -52,8 +50,8 @@ def delete_previous_countries(db):
     for code, table in COUNTRIES.items():
         db.execute(
             f"""
-            delete from gold.{table} t using moving_members m
-            where t.member_key = m.member_key and m.previous_country = '{code}'
+            delete from gold.{table} using moving_members m
+            where {table}.member_key = m.member_key and m.previous_country = '{code}'
             """
         )
 

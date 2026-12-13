@@ -6,8 +6,6 @@ from contextlib import contextmanager
 from itertools import batched
 from pathlib import Path
 
-import duckdb
-
 from src.adapters import file_checksum, records
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +21,8 @@ def writer_lock(path):
 
 
 def connect(path):
+    import duckdb
+
     from src.countries import bootstrap_countries
     from src.publication import COUNTRY_COLUMNS
 

@@ -51,14 +51,9 @@ class FileSpec:
 
     @classmethod
     def from_path(cls, path: Path, legacy_event: datetime | None = None):
-        match = FILE_PATTERN.fullmatch(path.name)
-        if match:
-            kind, day, time, extension = match.groups()
-            if (kind, extension) not in {("MEMBER", "dat"), ("REDEMPTION", "json")}:
-                raise ValueError("File extension does not match feed")
-            source = "SKYPOINTS"
-            feed = kind.lower() + "s"
-            event = datetime.strptime(day + time, "%Y%m%d%H%M%S")
+        metadata = daily_file_metadata(path.name)
+        if metadata:
+            source, feed, event = metadata
         elif path.suffix == ".xlsx" and path.stem.upper() in LEGACY and legacy_event is not None:
             source, feed, event = "LEGACY_" + path.stem.upper(), "members", legacy_event
             if event.tzinfo is not None:
@@ -66,6 +61,17 @@ class FileSpec:
         else:
             raise ValueError(f"Unrecognized input or missing legacy event timestamp: {path.name}")
         return cls(path, source, feed, event.date(), event, file_checksum(path))
+
+
+def daily_file_metadata(name):
+    match = FILE_PATTERN.fullmatch(name)
+    if not match:
+        return None
+    kind, day, time, extension = match.groups()
+    if (kind, extension) not in {("MEMBER", "dat"), ("REDEMPTION", "json")}:
+        raise ValueError("File extension does not match feed")
+    event = datetime.strptime(day + time, "%Y%m%d%H%M%S")
+    return "SKYPOINTS", kind.lower() + "s", event
 
 
 def file_checksum(path):

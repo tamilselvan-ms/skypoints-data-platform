@@ -61,3 +61,9 @@
 
 - Prior checkpoint: `6d98545`. The workflow installs the local dependencies, runs lint and pytest, parses dbt, runs both fixtures through the CLI and checks warehouse invariants.
 - Local dbt parse and Ruff passed. The hosted workflow awaits a remote run.
+
+## M7b · Architecture, deployment and verification
+
+- Prior checkpoint: `f4dbb1a`. Added the Snowflake deployment entry point, internal and S3 stage SQL, manifest-based native COPY, and a credential-gated Snowflake integration test. Documented source contracts, supported local and cloud entry points, sizing estimates and tradeoffs.
+- Pytest passed 37 cases with one Snowflake integration test skipped. Ruff and whitespace checks passed. After pip identified an incompatible Snowflake adapter/connector pair, an editable install succeeded with dbt-snowflake 1.12.6 and connector 5.4.0. Pip check passed. The Snowflake target parsed offline with dummy identifiers.
+- Snowflake SQL execution, cloud rollback, AWS S3 access and hosted CI remain unverified. Next checkpoint adds and runs the isolated demo twice.
