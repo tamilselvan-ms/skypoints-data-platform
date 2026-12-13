@@ -67,3 +67,10 @@
 - Prior checkpoint: `f4dbb1a`. Added the Snowflake deployment entry point, internal and S3 stage SQL, manifest-based native COPY, and a credential-gated Snowflake integration test. Documented source contracts, supported local and cloud entry points, sizing estimates and tradeoffs.
 - Pytest passed 37 cases with one Snowflake integration test skipped. Ruff and whitespace checks passed. After pip identified an incompatible Snowflake adapter/connector pair, an editable install succeeded with dbt-snowflake 1.12.6 and connector 5.4.0. Pip check passed. The Snowflake target parsed offline with dummy identifiers.
 - Snowflake SQL execution, cloud rollback, AWS S3 access and hosted CI remain unverified. Next checkpoint adds and runs the isolated demo twice.
+
+## M8 · Demo and final verification
+
+- Prior checkpoint: `2cf9cae`. Added `python -m src.pipeline demo`, which uses an isolated temporary DuckDB database and synthetic fixtures.
+- Ran the demo twice. The JSON summaries matched exactly and all 10 dbt tests passed on both runs. The demo retained the latest USA member after an older AUS event and an invalid newer event. It completed a redemption and resolved an unmatched current-member join. Replay left the summary stable at 7 members, 3 redemption facts, 1 quarantined event and 0 country reconciliation errors.
+- The README bootstrap and fixture run completed both feeds and passed all 10 dbt tests. A separate end-to-end run and replay of the original workbooks reconciled 9 RAW, 8 published and 1 quarantined member, with 0 country errors. Only aggregate counts were captured.
+- Final pytest passed 37 tests and skipped 1 credential-gated Snowflake integration test. Ruff, dependency and diff checks passed. Snowflake runtime, S3 access, hosted CI and production throughput remain unverified. Public repository publication requires user authorization.

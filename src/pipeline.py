@@ -1,6 +1,7 @@
 """Local assessment workflow with resumable, durable file checkpoints."""
 
 import argparse
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -70,6 +71,7 @@ def main():
     parser.add_argument("--db", type=Path, default=Path(os.getenv("SKYPOINTS_DB", "skypoints.duckdb")))
     subcommands = parser.add_subparsers(dest="command", required=True)
     subcommands.add_parser("bootstrap")
+    subcommands.add_parser("demo")
     run_parser = subcommands.add_parser("run")
     run_parser.add_argument("--input-dir", type=Path, required=True)
     run_parser.add_argument(
@@ -80,6 +82,10 @@ def main():
     if args.command == "bootstrap":
         with writer_lock(args.db), connect(args.db):
             print("DuckDB schemas and tables ready")
+    elif args.command == "demo":
+        from src.demo import demo
+
+        print(json.dumps(demo(run), sort_keys=True))
     else:
         if not args.input_dir.is_dir():
             parser.error("input directory does not exist")

@@ -13,11 +13,14 @@ python -m pip install -e '.[local,dev]'
 export DBT_SEND_ANONYMOUS_USAGE_STATS=false
 python -m src.pipeline bootstrap
 python -m src.pipeline run --input-dir data/fixtures
+python -m src.pipeline demo
 pytest -q
 dbt test --project-dir dbt --profiles-dir dbt
 ```
 
 The synthetic fixtures yield six canonical members, one per country target including unknown, and two redemption facts. Replay leaves those business results stable. Use `SKYPOINTS_DB` or `--db PATH` to isolate a run. The pipeline retries from its durable checkpoint when invoked again.
+
+The demo creates a temporary database and prints the initial and final results. It moves one member from India to the USA, updates enrollment, preserves the accepted state through older and invalid events, completes a pending redemption, resolves an unmatched reference and verifies identical results on replay. The final state has seven members, three transactions, one quarantined event and zero country reconciliation errors.
 
 To load the supplied workbooks locally, put them in the ignored `data/input/` directory and pass an explicit legacy event timestamp agreed for the load.
 
@@ -25,7 +28,7 @@ To load the supplied workbooks locally, put them in the ignored `data/input/` di
 python -m src.pipeline run --input-dir data/input --legacy-event 2026-12-13T00:00:00+00:00
 ```
 
-**Execution evidence.** DuckDB is the verified fallback backend. The supplied workbooks produced nine RAW events, eight valid members and one quarantined enrollment. The Snowflake test requires approved credentials and a disposable database. See [deployment](docs/deployment.md) for the AWS S3 stage, Snowflake entry point and credential-gated test.
+**Execution evidence.** DuckDB is the verified fallback backend. The final local suite passed 37 pytest cases and 10 dbt tests. The supplied workbooks produced nine RAW events, eight valid members and one quarantined enrollment. The Snowflake test requires approved credentials and a disposable database. See [deployment](docs/deployment.md) for the AWS S3 stage, Snowflake entry point and credential-gated test.
 
 ## Assessment deliverables
 
