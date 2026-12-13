@@ -11,6 +11,39 @@ from src.adapters import file_checksum, records
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class IncompleteDiscovery(RuntimeError):
+    pass
+
+
+def require_discoveries_complete(db):
+    pending = db.execute(
+        "select file_id from ops.ingestion_audit where last_success = 'DISCOVERED' "
+        "order by file_id limit 10"
+    ).fetchall()
+    if pending:
+        file_ids = ", ".join(file_id for (file_id,) in pending)
+        raise IncompleteDiscovery(
+            "Files still await RAW ingestion. Resubmit the original inputs or abandon each "
+            f"superseded discovery explicitly. Pending file IDs (up to 10): {file_ids}"
+        )
+
+
+def abandon_discovery(db, file_id, reason, *, marker="?"):
+    if not reason.strip():
+        raise ValueError("Abandonment requires a reason")
+    with transaction(db):
+        current = db.execute(
+            f"select last_success from ops.ingestion_audit where file_id = {marker}", [file_id]
+        ).fetchone()
+        if current != ("DISCOVERED",):
+            raise ValueError("Only an existing discovery that has not reached RAW can be abandoned")
+        db.execute(
+            f"update ops.ingestion_audit set status = 'ABANDONED', last_success = 'ABANDONED', "
+            f"error = {marker}, updated_at = current_timestamp where file_id = {marker}",
+            [reason.strip(), file_id],
+        )
+
+
 @contextmanager
 def writer_lock(path):
     resolved = Path(path).resolve()

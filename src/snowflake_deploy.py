@@ -12,7 +12,14 @@ from pathlib import Path
 
 from src.adapters import FIELDS, FileSpec, daily_file_metadata
 from src.countries import bootstrap_countries
-from src.ingestion import ROOT, transaction, writer_lock
+from src.ingestion import (
+    ROOT,
+    IncompleteDiscovery,
+    abandon_discovery,
+    require_discoveries_complete,
+    transaction,
+    writer_lock,
+)
 from src.publication import COUNTRY_COLUMNS, publish_members, publish_redemptions
 from src.staging import dbt_command
 
@@ -276,9 +283,11 @@ def stamp_failure(db, durable_state, error, feed=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("bootstrap", "run"))
+    parser.add_argument("command", choices=("bootstrap", "run", "abandon-file"))
     parser.add_argument("--stage", choices=STAGES, default="internal")
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--file-id")
+    parser.add_argument("--reason")
     args = parser.parse_args()
     lock_path = os.environ.get("SKYPOINTS_SNOWFLAKE_LOCK_PATH")
     if not lock_path:
@@ -290,10 +299,21 @@ def main():
     with writer_lock(lock_path), snowflake_session() as db:
         if args.command == "bootstrap":
             bootstrap(db)
+        elif args.command == "abandon-file":
+            if not args.file_id or not args.reason:
+                parser.error("abandon-file requires --file-id and --reason")
+            try:
+                abandon_discovery(db, args.file_id, args.reason, marker="%s")
+            except ValueError as error:
+                parser.error(str(error))
         else:
             if manifest:
                 load_files(db, args.stage, manifest)
             stage_and_publish(db)
+            try:
+                require_discoveries_complete(db)
+            except IncompleteDiscovery as error:
+                parser.exit(1, f"{error}\n")
 
 
 if __name__ == "__main__":

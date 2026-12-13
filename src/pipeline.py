@@ -7,14 +7,24 @@ from datetime import datetime
 from pathlib import Path
 
 from src.adapters import FileSpec
-from src.ingestion import checkpoint, connect, ingest, mark_failed, transaction, writer_lock
+from src.ingestion import (
+    IncompleteDiscovery,
+    abandon_discovery,
+    checkpoint,
+    connect,
+    ingest,
+    mark_failed,
+    require_discoveries_complete,
+    transaction,
+    writer_lock,
+)
 from src.publication import publish_members, publish_redemptions
 from src.staging import dbt_command
 
 PUBLISHERS = {"members": publish_members, "redemptions": publish_redemptions}
 
 
-def run(path, specs, *, fault=None):
+def run(path, specs, *, fault=None, require_complete=False):
     with writer_lock(path):
         with connect(path) as db:
             for spec in specs:
@@ -63,6 +73,8 @@ def run(path, specs, *, fault=None):
                 where last_success = 'PUBLISHED'
                 """
             )
+            if require_complete:
+                require_discoveries_complete(db)
             return db.execute(
                 "select feed, status, count(*), sum(raw_count) from ops.ingestion_audit "
                 "group by feed, status order by feed, status"
@@ -75,6 +87,9 @@ def main():
     subcommands = parser.add_subparsers(dest="command", required=True)
     subcommands.add_parser("bootstrap")
     subcommands.add_parser("demo")
+    abandon = subcommands.add_parser("abandon-file", help="Retire an incomplete RAW discovery")
+    abandon.add_argument("--file-id", required=True)
+    abandon.add_argument("--reason", required=True)
     run_parser = subcommands.add_parser("run")
     run_parser.add_argument("--input-dir", type=Path, required=True)
     run_parser.add_argument(
@@ -89,6 +104,12 @@ def main():
         from src.demo import demo
 
         print(json.dumps(demo(run), sort_keys=True))
+    elif args.command == "abandon-file":
+        try:
+            with writer_lock(args.db), connect(args.db) as db:
+                abandon_discovery(db, args.file_id, args.reason)
+        except ValueError as error:
+            parser.error(str(error))
     else:
         if not args.input_dir.is_dir():
             parser.error("input directory does not exist")
@@ -97,7 +118,11 @@ def main():
             specs = [FileSpec.from_path(file, args.legacy_event) for file in files]
         except ValueError as error:
             parser.error(str(error))
-        for feed, status, files, rows in run(args.db, specs):
+        try:
+            summary = run(args.db, specs, require_complete=True)
+        except IncompleteDiscovery as error:
+            parser.exit(1, f"{error}\n")
+        for feed, status, files, rows in summary:
             print(f"{feed}: {status} files={files} raw_records={rows}")
 
 

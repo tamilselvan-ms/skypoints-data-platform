@@ -136,10 +136,20 @@ def test_cli_resume_surfaces_unrecoverable_discovered_batch(tmp_path, monkeypatc
     with pytest.raises(OSError, match="synthetic"):
         run(db, [spec])
     spec.path.unlink()
-    (state,) = [scalar(db, "select last_success from ops.ingestion_audit")]
-    assert state == "DISCOVERED"
+    assert scalar(db, "select last_success from ops.ingestion_audit") == "DISCOVERED"
+    command = [sys.executable, "-m", "src.pipeline", "--db", str(db)]
     result = subprocess.run(
-        [sys.executable, "-m", "src.pipeline", "--db", str(db), "run", "--input-dir", str(source)],
+        [*command, "run", "--input-dir", str(source)],
         capture_output=True, text=True,
     )
     assert result.returncode != 0, result.stdout
+    assert spec.file_id in result.stderr
+    subprocess.run(
+        [*command, "abandon-file", "--file-id", spec.file_id, "--reason", "Source withdrawn"],
+        check=True,
+    )
+    result = subprocess.run(
+        [*command, "run", "--input-dir", str(source)], capture_output=True, text=True, check=True,
+    )
+    assert "ABANDONED" in result.stdout
+    assert scalar(db, "select error from ops.ingestion_audit") == "Source withdrawn"
