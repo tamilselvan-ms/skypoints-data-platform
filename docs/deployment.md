@@ -29,12 +29,12 @@ The trusted producer must do the following before signing:
 | File field | Value |
 | --- | --- |
 | `path` | Immutable object path relative to the stage prefix, containing the checksum segment |
-| `staged_name` | Exact `METADATA$FILENAME` for that object |
+| `staged_name` | Exact `METADATA$FILENAME` for that object, expressed as the full bucket-relative key (including the landing prefix) or the full S3 URI |
 | `version` | Current S3 VersionId for the immutable published key |
 | `sha256` | Lowercase 64-digit SHA-256 of the staged bytes |
 | `physical_records` | Positive count before member header removal or JSON expansion |
 
-The publisher verifies the envelope, producer, immutable-key convention and stage URL before external COPY. These are authenticated producer assertions. The publisher has no AWS credentials and cannot independently re-read S3 bytes, prove the effective bucket policy, or instruct Snowflake COPY to select a VersionId. The external write-once control is required. Never enable this route until an infrastructure owner has verified it. Internal stage runs accept the same per-file fields as a plain JSON array, without requiring version or a signed S3 envelope. Restrict stage writes to the assessment role and use unique fixture paths. Internal uploads are a trusted operator input.
+The publisher verifies the envelope, producer, immutable-key convention and stage URL before external COPY. It binds each staged name to its own COPY path and matches the exact returned metadata name before committing RAW. Verify the external metadata spelling in the target Snowflake account. These are authenticated producer assertions. The publisher has no AWS credentials and cannot independently re-read S3 bytes, prove the effective bucket policy, or instruct Snowflake COPY to select a VersionId. The external write-once control is required. Never enable this route until an infrastructure owner has verified it. Internal stage runs accept the same per-file fields as a plain JSON array and require `staged_name` to equal the stage-relative COPY path. Restrict stage writes to the assessment role and use unique fixture paths. Internal uploads are a trusted operator input. Cloud manifests require a positive physical-record count and prepared objects without blank lines. The DuckDB CLI records empty redemption deliveries as rejected files.
 
 ## Execute and recover
 

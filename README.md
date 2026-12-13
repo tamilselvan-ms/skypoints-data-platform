@@ -31,7 +31,7 @@ To load the supplied workbooks locally, put them in the ignored `data/input/` di
 python -m src.pipeline run --input-dir data/input --legacy-event 2026-12-13T00:00:00+00:00
 ```
 
-**Execution evidence.** DuckDB is the verified fallback backend. The supplied workbooks produced nine RAW events, eight valid members and one quarantined enrollment. See the [remediation report](docs/audit-remediation.md) for independent baseline and post-fix results, and [deployment](docs/deployment.md) for native Snowflake verification, signed S3 manifests and the resolve-owner operation.
+**Execution evidence.** DuckDB is the verified assessment backend. The supplied workbooks produced nine RAW events, eight valid members and one quarantined enrollment. Snowflake project parsing was checked offline. Native Snowflake execution, live S3 controls and production throughput remain unverified. See the [remediation report](docs/audit-remediation.md#latest-assessment-fixes) and [deployment guide](docs/deployment.md).
 
 ## Assessment deliverables
 
@@ -44,5 +44,7 @@ python -m src.pipeline run --input-dir data/input --legacy-event 2026-12-13T00:0
 | Validation, quarantine and audit | [dbt models](dbt/models), [dbt tests](dbt/tests), [recovery tests](tests/test_recovery.py) |
 
 Useful warehouse queries include `ops.file_metrics`, `ops.event_conflicts`, `ops.redemption_ownership_conflicts`, `ops.country_reconciliation`, `ops.duplicate_member_names`, the `stg.quarantine_*` views and `gold.redemption_with_current_member`. `python -m src.pipeline rebuild-ledger --feed members` rebuilds the signature ledger from archived staging. The same command accepts `redemptions`. Run under the publisher lock and retain archived staging.
+
+The full dbt test run compares serving keys and source occurrences against accepted publication evidence. See the [local recovery procedure](docs/audit-remediation.md#recover-local-serving-state) if those checks fail or if upgrading a database created before the acceptance markers were added.
 
 Read the [source contracts](docs/contracts.md), [architecture](docs/architecture.md), [decision log](docs/decisions.md) and [milestone evidence](docs/progress.md). Keep original inputs, credentials and generated private data outside Git.

@@ -18,7 +18,11 @@ Enrollment and flight use YYYYMMDD in the daily feed, and DOB uses MMDDYYYY. All
 
 Daily dates use exactly eight ASCII digits and Gregorian years 0001–9999. Year zero is invalid. AUS dates are Excel dates or YYYY-MM-DD text. IND dates must be Excel dates. USA dates must be integer MMDDYYYY, with a single leading zero restored for eligible seven-digit values. Blank or literal NULL legacy values are missing. Malformed cells remain visible in the original RAW row and receive a field-specific staging error.
 
+Excel formula and error cells are rejected. Boolean member identifiers are rejected. The quarantine reason identifies the field, and RAW retains the original row and its workbook row number.
+
 The local member loader recognizes a valid header-only file as a completed zero-detail delivery. A zero-byte file is structurally rejected and recorded in quarantine. Both JSON paths reject duplicate object keys at any depth. Local JSON accepts one formatted object up to 8 MiB of decoded characters, including leading whitespace, or NDJSON. An external producer must emit strict JSON as NDJSON for the cloud path. Snowflake uses native parsing, whose handling of some nonstandard JSON syntax is not assumed equivalent to Python.
+
+An empty or whitespace-only local redemption file gets one RAW diagnostic at row 1, one quarantined document and terminal audit status `REJECTED` with reason `EMPTY_REDEMPTION_FILE`. A valid JSON document with an empty redemption array counts as one valid document and zero transactions.
 
 ## Decisions still owned by the source and product teams
 

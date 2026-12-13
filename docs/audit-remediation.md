@@ -107,3 +107,34 @@ A reachable-history scan through the implementation and parity commits found no 
 - Confirm the transaction grain, allowed source values, who may adjudicate owner changes, and snapshot versus delta semantics. The repository supplies a reviewed administrative operation, while its authorization belongs to the deployment owner.
 - Keep S3 provenance, effective bucket policy, grants and masking under deployment control. Native Snowflake SQL, rollback, COPY and S3 reads still need live evidence.
 - Establish production limits for input size, JSON expansion, retention, concurrency, and late arrivals. Measure native scan, spill, credits and SLA with representative data. The local history benchmark does not establish billion-record production throughput.
+
+## Latest assessment fixes
+
+| Independent finding | Change and evidence |
+| --- | --- |
+| C1 and the small M2 compatibility fixes | DuckDB uses `sha256` and Snowflake renders `sha2(..., 256)`. Hash inputs use an explicit ISO date format. Snowflake exact numerics still need to match the integer text pattern and signed BIGINT range. A local golden hash and Snowflake macro rendering are tested. Native parser and session parity remain unverified. |
+| H1 | Publication and owner adjudication mark the winning staging occurrence in the same transaction as the serving write. A periodic dbt test uses those marks and the owner resolution audit to check for missing, unexpected and stale serving rows. It also checks for missing acceptance evidence against file metrics. Tests cover lost rows, unexpected rows, and a stale projection that still passes payload and country reconciliation. |
+| H2 | Exact path-to-name binding applies before loading. External names must identify the full object key under the approved prefix or its S3 URI. The regression swaps the names of two signed, equal-count objects. |
+| H3 and M1 | Workbook regressions cover formula, error and Boolean ID cells. Local empty redemption files record a rejected outcome. A valid empty array still completes successfully. |
+| M3 | Pending file checks require one STG occurrence per RAW member or redemption parent and exactly the expected indexes for each valid redemption array. Equal-count duplicate, missing and shifted occurrence tests exercise these checks. |
+
+The complete suite returned **76 passed and 1 skipped**, including 13 new regression cases. The skipped case requires native Snowflake. Offline Snowflake parsing passed. The original workbooks and their exact replay yielded nine RAW events, eight published members and one invalid enrollment. The two demo runs returned identical final results, with seven members, three redemption facts and zero country discrepancies. The workbook run, both demos and the clean recovery replay each passed all 12 DuckDB dbt checks.
+
+H4 and M4 remain documented capacity and operations limits. In-range history scans may grow with the signature ledger. The local parser and COPY batch sizes need byte and expansion measurements for production. M5 still depends on publisher-supplied timestamps, revisions and identity contracts. For L1 and L2, CI and reproducibility cover the local source checkout, with shared SQL and explicit dialect handling where required. Native deployment checks and a fully resolved dependency lock are outside this assessment pass. [Capacity and operating assumptions](architecture.md) · [Source contracts](contracts.md) · [Cloud verification](deployment.md)
+
+### Recover local serving state
+
+When serving checks fail, stop the writer and preserve the suspect database for diagnosis. Recover in a separate file by restoring a verified whole-warehouse snapshot, then replay later input deliveries from the retained originals. With no known-good snapshot, replay from an empty database. Keep the original publication batches, effective legacy timestamps, delivery order, and any recorded owner decisions. They determine which occurrence won when timestamps tied. Check that every replayed batch completed and reapply decisions at their original position using `resolve-owner`.
+
+The following commands recreate the assessment fixture in a clean DuckDB database and verify it before any cutover.
+
+```sh
+umask 077
+recovery_dir="$(mktemp -d)"
+export SKYPOINTS_DB="$recovery_dir/verified.duckdb"
+python -m src.pipeline run --input-dir data/fixtures
+python -m src.pipeline run --input-dir data/fixtures
+dbt test --project-dir dbt --profiles-dir dbt
+```
+
+The fixture should contain six members, six country copies and two redemption facts, with all dbt checks passing. For recorded feeds, verify agreed file and entity totals too. Switch consumers and the writer to the verified database path after validation. An exact file replay against the suspect database will honor its existing checkpoints. A database created before acceptance marking lacks authoritative marks for its old publications. Prefer a clean replay for that upgrade, keeping the old database available until the result is verified.
