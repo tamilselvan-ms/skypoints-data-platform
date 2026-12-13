@@ -15,31 +15,47 @@ python -m src.snowflake_deploy bootstrap
 
 Bootstrap creates data objects in the selected database and a private internal stage. To use S3, enable bucket versioning and encryption, assign a restricted IAM read role and apply the account-specific values from the stage template. Complete the IAM trust using the principal and external ID from the storage integration. Configure the stage only after the trust works. [Snowflake storage integration setup](https://docs.snowflake.com/en/user-guide/data-load-s3-config-storage-integration)
 
-Use write-once object names or version-specific immutable object paths. Snowflake reads the staged path. The manifest producer must verify the source version and full SHA-256 against the immutable object before submission. ETag and Snowflake metadata checksums are unsuitable substitutes for this contract. Keep staging keys and IAM access restricted to the assessment path.
+## Immutable S3 landing and manifest
 
-## Manifest and execution
+The S3 path requires an authenticated producer, a content-addressed key, a non-null S3 version and an approved Snowflake stage URL. Set `SKYPOINTS_S3_LANDING_PREFIX`, `SKYPOINTS_MANIFEST_PRODUCER` and `SKYPOINTS_MANIFEST_KEY_FILE`. The key file contains 32–4096 raw bytes and must be owned by the publisher user and inaccessible to group or other users. Keep it outside the repository.
 
-Supply a private JSON array containing one object per file and these fields.
+The trusted producer must do the following before signing:
 
-| Field | Value |
+1. Verify private, encrypted and versioned landing and effective write-once access for that prefix. Require `If-None-Match: *` on object creation and multipart completion. Prevent deletes, delete markers and policy bypass for producer and reader identities during the ingestion/replay window. An S3 version or Object Lock alone does not pin the current key that COPY reads. Restrict the integration IAM role to list the approved prefix and read its objects, with KMS decrypt scoped to the configured S3 usage when applicable. [S3 conditional-write enforcement](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html) · [Snowflake storage integration setup](https://docs.snowflake.com/en/user-guide/data-load-s3-config-storage-integration)
+2. Compute the full SHA-256 of the exact staged bytes, including gzip framing when compressed. Record the current S3 VersionId and verify that it is the written version at the immutable key. Do not substitute ETag, a multipart composite checksum or an unverified client checksum.
+3. Put the file under `…/sha256=<sha256>/SKYPOINTS_<FEED>_YYYYMMDD_HHMMSS.<ext>[.gz]`. Verify the exact staged metadata filename and count UTF-8 physical records, including the member header. Validate cloud JSON as strict one-document-per-line JSON and keep blank lines out of the prepared cloud objects.
+4. Produce a JSON envelope with two keys, `manifest` and `hmac_sha256`. The manifest object has `schema_version: 1`, `producer`, `stage_url` including its trailing slash, `immutability: "conditional-create-no-delete-v1"` and `files` as described below. Use lowercase HMAC-SHA256 hex over the UTF-8 bytes of `json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)`. Share the signing key only between the designated producer and publisher.
+
+| File field | Value |
 | --- | --- |
-| `path` | Relative path to an immutable object inside the selected stage. Include `.gz` for a compressed daily file. |
-| `staged_name` | Exact string returned by `METADATA$FILENAME` for that object. |
-| `version` | S3 VersionId, required for S3. |
-| `sha256` | Lowercase hex of the staged object's SHA-256. |
-| `physical_records` | Count of file records before member header removal or JSON expansion. Include the header. |
+| `path` | Immutable object path relative to the stage prefix, containing the checksum segment |
+| `staged_name` | Exact `METADATA$FILENAME` for that object |
+| `version` | Current S3 VersionId for the immutable published key |
+| `sha256` | Lowercase 64-digit SHA-256 of the staged bytes |
+| `physical_records` | Positive count before member header removal or JSON expansion |
 
-The S3 path accepts header/detail member files and NDJSON redemption files. The internal stage also accepts an uncompressed staged file. Legacy Excel and multiline JSON are supported by the local assessment CLI. For cloud redemption ingestion, serialize any multiline object to a single record upstream. Land nonblank physical records. Keep each object immutable throughout COPY and retries.
+The publisher verifies the envelope, producer, immutable-key convention and stage URL before external COPY. These are authenticated producer assertions. The publisher has no AWS credentials and cannot independently re-read S3 bytes, prove the effective bucket policy, or instruct Snowflake COPY to select a VersionId. The external write-once control is required. Never enable this route until an infrastructure owner has verified it. Internal stage runs accept the same per-file fields as a plain JSON array, without requiring version or a signed S3 envelope. Restrict stage writes to the assessment role and use unique fixture paths. Internal uploads are a trusted operator input.
+
+## Execute and recover
 
 ```sh
-python -m src.snowflake_deploy run --stage s3 --manifest data/input/manifest.json
-# Use --stage internal for files uploaded to @raw.assessment_stage.
-# Resume after staging or publication without rediscovering files.
+python -m src.snowflake_deploy run --stage s3 --manifest data/input/signed-manifest.json
+# For manually uploaded synthetic files:
+python -m src.snowflake_deploy run --stage internal --manifest data/input/internal-manifest.json
+# Resume after a durable RAW load without rediscovering files:
 python -m src.snowflake_deploy run
 dbt test --target snowflake --project-dir dbt --profiles-dir dbt
 ```
 
-COPY loads whole lines with file and row metadata in sets of up to 1,000 staged files. Malformed field counts and invalid JSON are retained as RAW and quarantined by the warehouse. Native COPY errors, such as invalid encoding or unreadable objects, abort the pending manifest load. The audit keeps the durable state and error class. Use the COPY query ID in `OPS.COPY_FAILURES` and the immutable path/version in the manifest to investigate. Raw text is preserved on successful COPY, including structurally invalid daily data. [COPY INTO](https://docs.snowflake.com/en/sql-reference/sql/copy-into-table), [staged file metadata](https://docs.snowflake.com/en/user-guide/querying-metadata)
+`OPS.CLOUD_MANIFEST_FILES` stores the full location, version, source/feed, checksum, event metadata, expected staged name/count and attestation provenance. `OPS.CLOUD_COPY_FILES` records query IDs, matched actual staged names and per-file counts. Join the COPY evidence to `OPS.INGESTION_AUDIT` to distinguish copied bytes from durable RAW and GOLD publication. A manifest mismatch or native COPY error prevents RAW commit. `OPS.COPY_FAILURES` retains error class and query ID when available. COPY uses sets of up to 1,000 files and aborts rather than silently dropping unreadable records. Snowflake's native decoder can abort on bad UTF-8. DuckDB quarantines the escaped line. [Snowflake COPY INTO](https://docs.snowflake.com/en/sql-reference/sql/copy-into-table)
+
+A bare resume exits nonzero while any discovery still needs its original file. Resubmit the original manifest. If an operator establishes that a file was withdrawn, run `abandon-file --file-id ID --reason 'Withdrawal reference'` under the same writer lock. This records a terminal disposition without removing audit history. A superseding file does not implicitly retire an older discovery.
+
+Refresh an existing installation with `bootstrap` before using new operational tables. The first publication builds missing signature ledgers from all archived staging. To rebuild after a restore, run `python -m src.snowflake_deploy rebuild-ledger --feed members` and repeat for `redemptions`. Keep archived staging intact, run under the same publisher lock and verify reconciliation afterward.
+
+## Warehouse access
+
+Have an administrator create and own the storage integration and restrict integration USAGE to the designated stage/loader role. Grant the service role database and warehouse USAGE, schema access, and the DDL ownership/privileges needed by bootstrap and dbt only inside the deployment database. Give consumer roles read access to approved GOLD views or masked projections, without RAW, STG quarantine, OPS manifests, or stage access. Limit administrative `resolve-owner` and `abandon-file` use to authorized operators on the publisher host. Neither the repository nor its tests provision grants, IAM policy, KMS, masking or a private network. Verify these controls in the authorized environment before enabling a real feed.
 
 ## Cloud integration test
 

@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import os
 from contextlib import contextmanager
 from itertools import batched
 from pathlib import Path
@@ -45,12 +46,26 @@ def abandon_discovery(db, file_id, reason, *, marker="?"):
 
 
 @contextmanager
+def private_file_creation():
+    # The assessment CLI owns one writer process. dbt inherits this umask.
+    previous = os.umask(0o077)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
+@contextmanager
 def writer_lock(path):
     resolved = Path(path).resolve()
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    with resolved.with_suffix(resolved.suffix + ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+    with private_file_creation():
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = resolved.with_suffix(resolved.suffix + ".lock")
+        fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as lock:
+            os.fchmod(lock.fileno(), 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
 
 
 def connect(path):
@@ -59,7 +74,17 @@ def connect(path):
     from src.countries import bootstrap_countries
     from src.publication import COUNTRY_COLUMNS
 
-    db = duckdb.connect(str(path), config={"threads": "2"})
+    file = Path(path).resolve()
+    if str(path) != ":memory:":
+        for candidate in (file, file.with_suffix(file.suffix + ".wal")):
+            try:
+                fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except FileNotFoundError:
+                continue
+            with os.fdopen(fd, "rb") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+    with private_file_creation():
+        db = duckdb.connect(str(path), config={"threads": "2"})
     try:
         for script in ("bootstrap.sql", "members.sql", "redemptions.sql"):
             db.execute((ROOT / "warehouse" / script).read_text())

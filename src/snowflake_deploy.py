@@ -4,13 +4,18 @@ import argparse
 import hashlib
 import json
 import os
-import re
 from contextlib import contextmanager
-from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
 
-from src.adapters import FIELDS, FileSpec, daily_file_metadata
+from src.adapters import FIELDS
+from src.cloud_manifest import (
+    ManifestFile,
+    VerifiedS3Manifest,
+    read_signing_key,
+    verify_s3_manifest,
+    verify_stage_location,
+)
 from src.countries import bootstrap_countries
 from src.ingestion import (
     ROOT,
@@ -27,36 +32,6 @@ from src.staging import dbt_command
 
 SQL = ROOT / "warehouse/snowflake"
 STAGES = {"s3": "raw.s3_landing", "internal": "raw.assessment_stage"}
-SAFE_PATH = re.compile(r"[A-Za-z0-9_./=+-]+")
-
-
-@dataclass(frozen=True)
-class ManifestFile:
-    path: str
-    staged_name: str
-    file: FileSpec
-    physical_records: int
-
-    @classmethod
-    def from_dict(cls, row, *, version_required):
-        path, staged_name, sha = row["path"], row["staged_name"], row["sha256"]
-        if not SAFE_PATH.fullmatch(path) or path.startswith("/") or ".." in Path(path).parts:
-            raise ValueError("Invalid relative COPY path")
-        if not re.fullmatch(r"[0-9a-f]{64}", sha):
-            raise ValueError("Expected lowercase SHA-256")
-        version = row.get("version")
-        if version_required and not version:
-            raise ValueError("S3 manifest requires an immutable object version")
-        logical_name = Path(path).name.removesuffix(".gz")
-        metadata = daily_file_metadata(logical_name)
-        if not metadata:
-            raise ValueError("Expected a standard daily feed filename")
-        source, feed, event = metadata
-        physical = row["physical_records"]
-        if type(physical) is not int or physical < 1:
-            raise ValueError("Expected a positive physical record count")
-        return cls(path, staged_name, FileSpec(Path(logical_name), source, feed, event.date(), event, sha, version), physical)
-
 
 
 class WarehouseSession:
@@ -119,7 +94,100 @@ def member_raw_query():
     return (SQL / "member_raw.sql").read_text().format(field_bindings=",\n           ".join(bindings))
 
 
+def register_manifest_file(db, stage, item, object_path, provenance):
+    spec = item.file
+    version = spec.version or ""
+    previous = db.execute(
+        """
+        select expected_staged_name, expected_physical_records
+        from ops.cloud_manifest_files
+        where file_id = %s and object_path = %s and object_version = %s
+        """,
+        [spec.file_id, object_path, version],
+    ).fetchone()
+    expected = (item.staged_name, item.physical_records)
+    if previous is not None and previous != expected:
+        raise ValueError("Manifest changed the expected metadata for a registered object")
+    if previous is None:
+        db.execute(
+            """
+            insert into ops.cloud_manifest_files (
+                file_id, object_path, object_version, source_system, feed, business_date, event_ts,
+                checksum, expected_physical_records, expected_staged_name, stage_kind,
+                manifest_hash, producer
+            ) values (
+                %s, %s, %s, %s, %s, to_date(%s), to_timestamp_ntz(%s), %s, %s, %s, %s, %s, %s
+            )
+            """,
+            [spec.file_id, object_path, version, spec.source, spec.feed, spec.business_date.isoformat(),
+             spec.event_ts.isoformat(), spec.checksum, item.physical_records, item.staged_name,
+             stage, provenance.manifest_hash if provenance else None,
+             provenance.producer if provenance else None],
+        )
+    db.execute(
+        """
+        insert into load_manifest (
+            file_id, staged_name, physical_records, object_path, object_version, copy_failed
+        ) values (%s, %s, %s, %s, %s, false)
+        """,
+        [spec.file_id, item.staged_name, item.physical_records, object_path, version],
+    )
+
+
+def associate_copy_query(db, files, query_id, *, failed=False):
+    if not query_id:
+        if failed:
+            return
+        raise RuntimeError("Successful COPY did not expose its query ID")
+    markers = ", ".join("%s" for _ in files)
+    db.execute(
+        f"update load_manifest set copy_query_id = %s, copy_failed = %s "
+        f"where file_id in ({markers})",
+        [query_id, failed, *(item.file.file_id for item in files)],
+    )
+
+
+def snapshot_copy_counts(db):
+    db.execute(
+        """
+        create or replace temporary table copied_counts as
+        select staged_name, count(*) as lines, count(distinct line_no) as distinct_lines
+        from copy_buffer group by staged_name
+        """
+    )
+
+
+def record_copy_results(db, batch_id):
+    db.execute(
+        """
+        merge into ops.cloud_copy_files t using (
+            select m.*, c.staged_name as actual_staged_name, coalesce(c.lines, 0) as lines,
+                   coalesce(c.distinct_lines, 0) as distinct_lines
+            from load_manifest m left join copied_counts c on c.staged_name = m.staged_name
+            where m.copy_query_id is not null
+        ) s on t.file_id = s.file_id and t.copy_query_id = s.copy_query_id
+        when not matched then insert (
+            batch_id, file_id, object_path, object_version, copy_query_id, actual_staged_name,
+            copied_records, distinct_source_rows, copy_result
+        ) values (
+            %s, s.file_id, s.object_path, s.object_version, s.copy_query_id, s.actual_staged_name,
+            s.lines, s.distinct_lines,
+            case when s.copy_failed then 'COPY_ERROR'
+                 when s.lines = s.physical_records and s.distinct_lines = s.lines then 'COPIED'
+                 else 'MANIFEST_MISMATCH' end
+        )
+        """,
+        [batch_id],
+    )
+
+
 def load_files(db, stage, manifest):
+    provenance = None
+    if stage == "s3":
+        if not isinstance(manifest, VerifiedS3Manifest):
+            raise ValueError("S3 loads require an authenticated immutable-landing manifest")
+        verify_stage_location(db, manifest)
+        provenance, manifest = manifest, manifest.files
     if not manifest:
         raise ValueError("Manifest is empty")
     for get_key in (lambda item: item.path, lambda item: item.staged_name, lambda item: item.file.file_id):
@@ -130,7 +198,8 @@ def load_files(db, stage, manifest):
     db.execute(
         """
         create or replace temporary table load_manifest (
-            file_id varchar, staged_name varchar, physical_records bigint
+            file_id varchar, staged_name varchar, physical_records bigint,
+            object_path varchar, object_version varchar, copy_query_id varchar, copy_failed boolean
         );
         create or replace temporary table copy_buffer (
             staged_name varchar, line_no bigint, original_record varchar
@@ -152,10 +221,8 @@ def load_files(db, stage, manifest):
             [spec.file_id, spec.source, spec.feed, spec.path.name, spec.version, spec.checksum,
              spec.business_date.isoformat(), spec.event_ts.isoformat(), batch_id],
         )
-        db.execute(
-            "insert into load_manifest values (%s, %s, %s)",
-            [spec.file_id, item.staged_name, item.physical_records],
-        )
+        object_path = (provenance.prefix if provenance else f"@{STAGES[stage]}/") + item.path
+        register_manifest_file(db, stage, item, object_path, provenance)
     pending = {row[0] for row in db.execute(
         "select a.file_id from ops.ingestion_audit a join load_manifest m using (file_id) "
         "where a.last_success = 'DISCOVERED'"
@@ -164,18 +231,22 @@ def load_files(db, stage, manifest):
         return
     try:
         for files in batched((item for item in manifest if item.file.file_id in pending), 1000):
-            db.execute(copy_query(stage, files))
+            try:
+                result = db.execute(copy_query(stage, files))
+            except Exception as error:
+                associate_copy_query(db, files, getattr(error, "sfqid", None), failed=True)
+                raise
+            associate_copy_query(db, files, result.sfqid)
+        snapshot_copy_counts(db)
+        record_copy_results(db, batch_id)
         mismatch = db.execute(
             """
-            with copied as (
-                select staged_name, count(*) as lines, count(distinct line_no) as distinct_lines
-                from copy_buffer group by staged_name
-            ), expected as (
+            with expected as (
                 select m.staged_name, m.physical_records
                 from load_manifest m join ops.ingestion_audit a using (file_id)
                 where a.last_success = 'DISCOVERED'
             )
-            select 1 from expected e full join copied c using (staged_name)
+            select 1 from expected e full join copied_counts c using (staged_name)
             where c.lines is distinct from e.physical_records or c.distinct_lines <> c.lines
             limit 1
             """
@@ -184,6 +255,9 @@ def load_files(db, stage, manifest):
             raise RuntimeError("COPY did not match the immutable manifest")
         commit_raw(db)
     except Exception as error:
+        if getattr(error, "sfqid", None):
+            snapshot_copy_counts(db)
+            record_copy_results(db, batch_id)
         db.execute(
             "insert into ops.copy_failures (batch_id, query_id, error_class) values (%s, %s, %s)",
             [batch_id, getattr(error, "sfqid", None), type(error).__name__],
@@ -300,10 +374,23 @@ def main():
     lock_path = os.environ.get("SKYPOINTS_SNOWFLAKE_LOCK_PATH")
     if not lock_path:
         parser.error("Set SKYPOINTS_SNOWFLAKE_LOCK_PATH on the designated publisher host")
-    manifest = [
-        ManifestFile.from_dict(row, version_required=args.stage == "s3")
-        for row in json.loads(args.manifest.read_text())
-    ] if args.manifest else []
+    manifest = []
+    if args.manifest:
+        if args.stage == "s3":
+            try:
+                manifest = verify_s3_manifest(
+                    args.manifest.read_text(),
+                    key=read_signing_key(os.environ["SKYPOINTS_MANIFEST_KEY_FILE"]),
+                    prefix=os.environ["SKYPOINTS_S3_LANDING_PREFIX"],
+                    producer=os.environ["SKYPOINTS_MANIFEST_PRODUCER"],
+                )
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                parser.exit(1, f"S3 manifest rejected ({type(error).__name__}). Check provenance configuration.\n")
+        else:
+            manifest = [
+                ManifestFile.from_dict(row, version_required=False)
+                for row in json.loads(args.manifest.read_text())
+            ]
     with writer_lock(lock_path), snowflake_session() as db:
         if args.command == "bootstrap":
             bootstrap(db)

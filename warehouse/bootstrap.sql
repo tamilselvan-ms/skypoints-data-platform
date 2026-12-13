@@ -77,6 +77,12 @@ create table if not exists ops.event_signatures (
     primary key (feed, entity_key, event_ts, record_hash)
 );
 
+-- Nullable for files completed before these operational counters were introduced.
+alter table ops.file_metrics add column if not exists inserted_events bigint;
+alter table ops.file_metrics add column if not exists business_updates bigint;
+alter table ops.file_metrics add column if not exists watermark_only_updates bigint;
+alter table ops.file_metrics add column if not exists country_migrations bigint;
+
 create table if not exists ops.signature_ledger_state (
     feed varchar primary key,
     rebuilt_at timestamptz not null default current_timestamp

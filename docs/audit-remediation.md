@@ -52,3 +52,9 @@ Using `scripts/profile_publication.py` on the same synthetic DuckDB fixture and 
 | One timestamp inside history | 0.164367 s | 0.005865 s | Before: 100,002 wide eligible rows and a sequential staging scan. After: 1 wide pending row, 1 matching signature, sequential signature scan still present. |
 
 First ledger build materialized 100,005 distinct signatures and took 0.173434 s and 0.159993 s in the two cases. These single-run DuckDB timings are sensitive to environment and cache state. The steady-state measure covers publisher preparation, excluding fixture generation and ledger build. The optimizer's reported rows are operator output rows, not physical bytes or Snowflake partitions. Recreate using a completed synthetic fixture database and set PYTHONPATH to the desired checkout before running the same script, optionally with `--in-range`.
+
+## Cloud provenance and operational controls
+
+H5 now records full authenticated manifest identity and COPY reconciliation evidence. S3 loads require a signed content-addressed manifest and matching stage URL. A successful signature check alone does not verify the object Snowflake read. Effective S3 immutability, version verification by the producer and role grants remain external controls. The authenticated-manifest, tamper, stage-binding, COPY evidence and local file permissions tests passed. No native COPY or AWS deployment was attempted.
+
+M6 gained owner-only local warehouse and lock creation, ownership incident lineage, and transactional counters for inserts, business updates, watermark-only updates and migrations. Old completed-file metrics keep null counters rather than fabricated values.

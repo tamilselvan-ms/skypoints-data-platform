@@ -7,6 +7,7 @@ METRIC_FIELDS = (
     "file_id", "source_occurrences", "valid_documents", "rejected_documents", "valid_events",
     "rejected_events", "accepted_events", "duplicate_events", "older_events", "conflict_events",
     "superseded_events",
+    "inserted_events", "business_updates", "watermark_only_updates", "country_migrations",
 )
 
 
@@ -17,6 +18,11 @@ def prepare_metrics(db, entity):
             key=entity.key, staging=entity.staging, target=entity.target,
             array_index="s.array_index" if redemption else "0",
             match_array_index="and u.array_index = s.occurrence_index" if redemption else "",
+            country_column="null::varchar" if redemption else "s.country_code",
+            migration_flag=(
+                "false" if redemption
+                else "t.country_code is not null and t.country_code <> s.candidate_country"
+            ),
             ownership_outcome="when o.file_id is not null then 'CONFLICT'" if redemption else "",
             ownership_join=(
                 "left join ownership_rejections o on o.file_id = s.file_id "
@@ -58,12 +64,24 @@ def prepare_metrics(db, entity):
         f"""
         create or replace temporary table pending_metrics as
         with events as (
-            select file_id, count(*) as total_events, {event_counts}
+            select file_id, count(*) as total_events, {event_counts},
+                sum(case when outcome = 'ACCEPTED' and change_type = 'INSERT'
+                         then 1 else 0 end) as inserted_events,
+                sum(case when outcome = 'ACCEPTED' and change_type = 'BUSINESS_UPDATE'
+                         then 1 else 0 end) as business_updates,
+                sum(case when outcome = 'ACCEPTED' and change_type = 'WATERMARK_ONLY'
+                         then 1 else 0 end) as watermark_only_updates,
+                sum(case when outcome = 'ACCEPTED' and country_migration
+                         then 1 else 0 end) as country_migrations
             from pending_event_outcomes group by file_id
         ){optional_cte}
         select p.file_id, {source_fields}, coalesce(e.total_events, 0) as total_events,
                coalesce(e.total_events - e.rejected_events, 0) as valid_events,
                {", ".join(f"coalesce(e.{outcome}_events, 0) as {outcome}_events" for outcome in OUTCOMES)},
+               coalesce(e.inserted_events, 0) as inserted_events,
+               coalesce(e.business_updates, 0) as business_updates,
+               coalesce(e.watermark_only_updates, 0) as watermark_only_updates,
+               coalesce(e.country_migrations, 0) as country_migrations,
                a.raw_count
         from pending_files p join ops.ingestion_audit a on p.file_id = a.file_id
         left join events e on p.file_id = e.file_id
@@ -76,6 +94,8 @@ def prepare_metrics(db, entity):
         where raw_count is distinct from source_occurrences or total_events <> expected_events
            or accepted_events + duplicate_events + older_events + conflict_events + superseded_events
                 <> valid_events
+           or inserted_events + business_updates + watermark_only_updates <> accepted_events
+           or country_migrations > business_updates
         limit 1
         """
     ).fetchone()

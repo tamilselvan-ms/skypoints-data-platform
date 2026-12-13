@@ -170,3 +170,23 @@ def test_rebuild_preserves_conflicts_and_excludes_pending_signatures(db):
     publish_members(db)
     assert state(db) == ("accepted", "IND", True)
     assert db.execute("select count(*) from ops.event_signatures").fetchone() == (2,)
+
+
+def test_file_metrics_distinguish_inserts_updates_watermarks_and_migrations(db):
+    event(db, "insert", "2024-01-01")
+    publish_members(db)
+    event(db, "watermark", "2024-01-02")
+    publish_members(db)
+    event(db, "business", "2024-01-03", payload="changed", name="Changed")
+    publish_members(db)
+    event(db, "migration", "2024-01-04", country="USA", payload="moved")
+    publish_members(db)
+    assert db.execute(
+        "select file_id, inserted_events, business_updates, watermark_only_updates, country_migrations "
+        "from ops.file_metrics order by file_id"
+    ).fetchall() == [
+        ("business", 0, 1, 0, 0),
+        ("insert", 1, 0, 0, 0),
+        ("migration", 0, 1, 0, 1),
+        ("watermark", 0, 0, 1, 0),
+    ]

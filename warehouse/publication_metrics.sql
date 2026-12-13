@@ -1,7 +1,7 @@
 create or replace temporary table pending_event_outcomes as
 with occurrences as (
     select s.file_id, s.source_row, s.{key} as entity_key, s.event_ts, s.record_hash,
-           s.is_valid, {array_index} as occurrence_index
+           s.is_valid, {array_index} as occurrence_index, {country_column} as candidate_country
     from {staging} s join pending_files p on p.file_id = s.file_id
 ), ordered as (
     select *,
@@ -19,7 +19,11 @@ select s.file_id, case
     when s.duplicate_rank > 1 or h.entity_key is not null then 'DUPLICATE'
     when s.event_ts <= t.event_ts then 'OLDER'
     else 'SUPERSEDED'
-end as outcome
+end as outcome,
+case when t.event_ts is null then 'INSERT'
+     when s.record_hash = t.record_hash then 'WATERMARK_ONLY'
+     else 'BUSINESS_UPDATE' end as change_type,
+{migration_flag} as country_migration
 from ordered s
 left join batch_conflicts c on c.{key} = s.entity_key and c.event_ts = s.event_ts
 left join accepted_updates u on u.{key} = s.entity_key

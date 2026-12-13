@@ -94,3 +94,18 @@ def test_duplicate_json_keys_are_retained(raw, tmp_path):
     path.write_text(raw)
     record, = records(FileSpec.from_path(path))
     assert (record.source_row, record.original, record.error) == (1, raw, "DUPLICATE_JSON_KEY")
+
+
+def test_local_warehouse_and_lock_are_private(tmp_path):
+    import stat
+
+    path = tmp_path / "audit.duckdb"
+    lock = path.with_suffix(".duckdb.lock")
+    with writer_lock(path), connect(path):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+    path.chmod(0o644)
+    lock.chmod(0o644)
+    with writer_lock(path), connect(path):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(lock.stat().st_mode) == 0o600
