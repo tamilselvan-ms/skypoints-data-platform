@@ -30,6 +30,7 @@ FIELDS = {
     "member_name", "member_id", "enrollment_date", "last_flight_date", "tier_code",
     "agent_name", "state", "country", "dob", "is_active",
 }
+INVALID_BYTES = re.compile(r"[\udc80-\udcff]")
 FILE_PATTERN = re.compile(r"SKYPOINTS_(MEMBER|REDEMPTION)_(\d{8})_(\d{6})\.(dat|json)")
 
 
@@ -64,9 +65,12 @@ class FileSpec:
                 event = event.astimezone(timezone.utc).replace(tzinfo=None)
         else:
             raise ValueError(f"Unrecognized input or missing legacy event timestamp: {path.name}")
-        with path.open("rb") as stream:
-            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-        return cls(path, source, feed, event.date(), event, checksum)
+        return cls(path, source, feed, event.date(), event, file_checksum(path))
+
+
+def file_checksum(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,9 @@ def member_flat(stream):
     fields = None
     for line_number, line in enumerate(stream, 1):
         raw = line.rstrip("\r\n")
+        if INVALID_BYTES.search(raw):
+            yield Record(line_number, escaped_text(raw), error="INVALID_UTF8")
+            continue
         marker, *values = raw.split("|")[1:] if raw.startswith("|") else [""]
         if marker == "H":
             header = [re.sub(r"\s+", "_", value.strip().lower()) for value in values]
@@ -154,6 +161,16 @@ def legacy_excel(spec):
         book.close()
 
 
+def escaped_text(value):
+    return value.encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
+def redemption_record(number, raw):
+    if INVALID_BYTES.search(raw):
+        return Record(number, escaped_text(raw), error="INVALID_UTF8")
+    return Record(number, raw)
+
+
 def redemption_documents(stream):
     limit = 8 * 1024 * 1024
     first = stream.readline()
@@ -170,20 +187,20 @@ def redemption_documents(stream):
                     pass
                 else:
                     if isinstance(document, dict):
-                        yield Record(1, first + rest)
+                        yield redemption_record(1, first + rest)
                         return
             stream.seek(0)
             first = stream.readline()
     for number, line in enumerate(chain([first], stream), 1):
         if line.strip():
-            yield Record(number, line.rstrip("\r\n"))
+            yield redemption_record(number, line.rstrip("\r\n"))
 
 
 def records(spec):
     if spec.source.startswith("LEGACY_"):
         yield from legacy_excel(spec)
     else:
-        with spec.path.open(encoding="utf-8-sig", errors="replace") as stream:
+        with spec.path.open(encoding="utf-8-sig", errors="surrogateescape") as stream:
             if spec.feed == "members":
                 yield from member_flat(stream)
             else:

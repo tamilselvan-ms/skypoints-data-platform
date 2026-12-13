@@ -60,3 +60,25 @@ def test_writer_lock(tmp_path):
     path = tmp_path / "test.duckdb"
     with writer_lock(path), pytest.raises(BlockingIOError), writer_lock(path):
         pytest.fail("concurrent writer acquired lock")
+
+
+def test_changed_file_cannot_publish_under_stale_checksum(tmp_path):
+    path = tmp_path / "SKYPOINTS_MEMBER_20240115_000000.dat"
+    path.write_text(f"{HEADER}\n{DETAIL}\n")
+    spec = FileSpec.from_path(path)
+    path.write_text(f"{HEADER}\n{DETAIL.replace('Synthetic', 'Replaced')}\n")
+    with connect(tmp_path / "test.duckdb") as db:
+        with pytest.raises(ValueError, match="checksum"):
+            ingest(db, spec)
+        assert db.execute("select count(*) from raw.members").fetchone() == (0,)
+        assert db.execute("select status, last_success from ops.ingestion_audit").fetchone() == (
+            "FAILED", "DISCOVERED",
+        )
+
+
+def test_invalid_utf8_is_structurally_rejected(tmp_path):
+    path = tmp_path / "SKYPOINTS_MEMBER_20240115_000000.dat"
+    path.write_bytes(HEADER.encode() + b"\n" + DETAIL.encode().replace(b"Synthetic", b"Invalid\xff"))
+    record, = records(FileSpec.from_path(path))
+    assert record.error == "INVALID_UTF8"
+    assert r"Invalid\udcff" in record.original

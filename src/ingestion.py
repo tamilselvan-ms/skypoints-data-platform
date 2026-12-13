@@ -8,7 +8,7 @@ from pathlib import Path
 
 import duckdb
 
-from src.adapters import records
+from src.adapters import file_checksum, records
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -115,10 +115,12 @@ def ingest(db, spec, batch_id=None):
                     ],
                 )
                 count += len(chunk)
+            if file_checksum(spec.path) != spec.checksum:
+                raise ValueError("Input checksum changed during ingestion")
             if spec.feed == "redemptions":
                 db.execute(
                     "update raw.redemptions set raw_payload = try_cast(raw_record as json) "
-                    "where file_id = ?", [file_id],
+                    "where file_id = ? and structural_error is null", [file_id],
                 )
             checkpoint(db, file_id, "RAW_LOADED", count)
     except Exception as error:

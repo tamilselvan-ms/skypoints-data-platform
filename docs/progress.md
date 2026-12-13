@@ -45,3 +45,8 @@
 
 - Prior checkpoint: `7520623`. Three new recovery tests passed. Failure after RAW resumes without requiring the original input. Failure after publication retains GOLD unchanged on retry. Same content on distinct dates and same-name correction preserve independent file identities.
 - Next checkpoint verifies count reconciliation and protects checksum lineage against input changes during a local load.
+
+## M6b · RAW integrity fixes
+
+- Prior checkpoint: `82dc9b1`. Regression tests exposed two defects. A changed source could load under a stale checksum, and invalid UTF-8 was silently replaced. RAW ingestion now rechecks checksums before commit and quarantines malformed encoding with escaped bytes.
+- The two tests failed before the fixes. All 7 adapter tests passed after the fixes, along with Ruff and diff checks.
