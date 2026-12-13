@@ -19,6 +19,7 @@ from src.ingestion import (
     writer_lock,
 )
 from src.publication import publish_members, publish_redemptions
+from src.ownership import resolve_owner
 from src.staging import dbt_command
 
 PUBLISHERS = {"members": publish_members, "redemptions": publish_redemptions}
@@ -90,6 +91,11 @@ def main():
     abandon = subcommands.add_parser("abandon-file", help="Retire an incomplete RAW discovery")
     abandon.add_argument("--file-id", required=True)
     abandon.add_argument("--reason", required=True)
+    resolution = subcommands.add_parser("resolve-owner", help="Confirm a disputed redemption owner")
+    resolution.add_argument("--transaction-key", required=True)
+    resolution.add_argument("--member-key", required=True)
+    resolution.add_argument("--actor", required=True)
+    resolution.add_argument("--reason", required=True)
     run_parser = subcommands.add_parser("run")
     run_parser.add_argument("--input-dir", type=Path, required=True)
     run_parser.add_argument(
@@ -108,6 +114,12 @@ def main():
         try:
             with writer_lock(args.db), connect(args.db) as db:
                 abandon_discovery(db, args.file_id, args.reason)
+        except ValueError as error:
+            parser.error(str(error))
+    elif args.command == "resolve-owner":
+        try:
+            with writer_lock(args.db), connect(args.db) as db:
+                resolve_owner(db, args.transaction_key, args.member_key, args.actor, args.reason)
         except ValueError as error:
             parser.error(str(error))
     else:

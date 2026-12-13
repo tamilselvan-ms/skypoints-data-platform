@@ -21,6 +21,7 @@ from src.ingestion import (
     writer_lock,
 )
 from src.publication import COUNTRY_COLUMNS, publish_members, publish_redemptions
+from src.ownership import resolve_owner
 from src.staging import dbt_command
 
 SQL = ROOT / "warehouse/snowflake"
@@ -283,11 +284,14 @@ def stamp_failure(db, durable_state, error, feed=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("bootstrap", "run", "abandon-file"))
+    parser.add_argument("command", choices=("bootstrap", "run", "abandon-file", "resolve-owner"))
     parser.add_argument("--stage", choices=STAGES, default="internal")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--file-id")
     parser.add_argument("--reason")
+    parser.add_argument("--transaction-key")
+    parser.add_argument("--member-key")
+    parser.add_argument("--actor")
     args = parser.parse_args()
     lock_path = os.environ.get("SKYPOINTS_SNOWFLAKE_LOCK_PATH")
     if not lock_path:
@@ -304,6 +308,15 @@ def main():
                 parser.error("abandon-file requires --file-id and --reason")
             try:
                 abandon_discovery(db, args.file_id, args.reason, marker="%s")
+            except ValueError as error:
+                parser.error(str(error))
+        elif args.command == "resolve-owner":
+            if not all((args.transaction_key, args.member_key, args.actor, args.reason)):
+                parser.error("resolve-owner requires --transaction-key, --member-key, --actor and --reason")
+            try:
+                resolve_owner(
+                    db, args.transaction_key, args.member_key, args.actor, args.reason, marker="%s"
+                )
             except ValueError as error:
                 parser.error(str(error))
         else:

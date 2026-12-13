@@ -98,13 +98,52 @@ def test_owner_resolution_has_bounded_recovery(tmp_path):
              for day, owner in (("20240115", "R1"), ("20240116", "R2"), ("20240117", "R1"))]
     run(db, specs[:2])
     assert scalar(db, "select count(*) from gold.fact_redemption") == 0
-    run(db, specs[2:])
+    from src.ownership import resolve_owner
+
     with connect(db) as con:
-        facts = con.execute("select member_key from gold.fact_redemption").fetchall()
-        conflicts = con.execute("select count(*) from ops.event_conflicts").fetchone()[0]
-    # Authoritative resolution is an open design decision. Today's implementation
-    # has no way to express it, and the fresh occurrence is marked conflict too.
-    assert (facts, conflicts) == ([], 2)
+        key, = con.execute("select distinct transaction_key from stg.stg_redemptions").fetchone()
+        assert con.execute(
+            "select member_key, conflict_type, resolution_status "
+            "from ops.redemption_ownership_conflicts order by event_ts"
+        ).fetchall() == [
+            ("SKYPOINTS:R1", "OWNER_MISMATCH", "OPEN"),
+            ("SKYPOINTS:R2", "OWNER_MISMATCH", "OPEN"),
+        ]
+
+        def fail():
+            raise RuntimeError("rollback owner change")
+
+        with pytest.raises(RuntimeError, match="rollback owner change"):
+            resolve_owner(con, key, "SKYPOINTS:R1", "reviewer", "Partner confirmed", fault=fail)
+        assert con.execute("select * from gold.fact_redemption").fetchall() == []
+        assert con.execute("select * from ops.redemption_owner_resolutions").fetchall() == []
+        resolve_owner(con, key, "SKYPOINTS:R1", "reviewer", "Partner confirmed")
+
+    assert scalar(db, "select member_key from gold.fact_redemption") == "SKYPOINTS:R1"
+    conflicting_dir = tmp_path / "duplicate-name"
+    conflicting_dir.mkdir()
+    same_time_wrong_owner = redemption_file(
+        conflicting_dir, "20240117_000000", json.dumps(document("20240117", "R2"))
+    )
+    run(db, [specs[2], same_time_wrong_owner])
+    run(db, [*specs, same_time_wrong_owner])
+    with connect(db) as con:
+        assert con.execute(
+            "select member_key, file_id, is_disputed from gold.fact_redemption"
+        ).fetchone() == ("SKYPOINTS:R1", specs[2].file_id, False)
+        assert con.execute(
+            "select actor, reason, resolved_at is not null from ops.redemption_owner_resolutions"
+        ).fetchall() == [("reviewer", "Partner confirmed", True)]
+        assert con.execute(
+            "select member_key, resolution_status from ops.redemption_ownership_conflicts "
+            "order by event_ts"
+        ).fetchall() == [
+            ("SKYPOINTS:R1", "CONFIRMED_OWNER"),
+            ("SKYPOINTS:R2", "REJECTED_OWNER"),
+            ("SKYPOINTS:R2", "REJECTED_OWNER"),
+        ]
+        with pytest.raises(ValueError, match="already has a confirmed owner"):
+            resolve_owner(con, key, "SKYPOINTS:R2", "reviewer", "Do not overwrite")
 
 
 def test_dbt_detects_gold_payload_drift_even_with_unchanged_hash(tmp_path):

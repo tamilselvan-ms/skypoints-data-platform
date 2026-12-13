@@ -50,3 +50,14 @@ SKYPOINTS_SNOWFLAKE_INTEGRATION=1 pytest -q tests/test_snowflake_deployment.py
 ```
 
 Differences include DuckDB JSON versus Snowflake VARIANT, `json_each` versus `LATERAL FLATTEN`, list functions, strict date conversion and constraint enforcement. DuckDB verifies the transaction semantics of its local execution only. Verify native Snowflake transactions and COPY before production use. S3 stage connectivity, deployed IAM and billing/throughput measurements require an approved environment.
+
+## Resolve a redemption ownership dispute
+
+Review `ops.redemption_ownership_conflicts` for transaction key, candidate member, source occurrence and prior accepted lineage. An authorized operator can confirm an observed owner using the same publisher lock. Use an operator identity and a case reference or decision reason without PII.
+
+```sh
+python -m src.snowflake_deploy resolve-owner --transaction-key KEY \
+  --member-key SKYPOINTS:ID --actor OPERATOR --reason 'Partner case reference'
+```
+
+For DuckDB, use the same flags with `python -m src.pipeline --db PATH resolve-owner`. The confirmation and candidate publication commit together. A confirmed owner is immutable through this operation and duplicate confirmation leaves its original audit intact. A change to an already published owner requires an unconflicted event at or above the published watermark. Later events for unauthorized owners remain auditable and cannot block eligible confirmed-owner events merely by sharing a timestamp. Independent same-owner payload disagreements remain conflicts. Use the authorized service host and warehouse role. `--actor` records the operator's assertion.

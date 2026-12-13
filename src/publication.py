@@ -43,24 +43,21 @@ COUNTRY_COLUMNS = (*MEMBERS.stored_columns, 'created_at', 'updated_at')
 
 def prepare(db, entity):
     selected = ", ".join(f"s.{name}" for name in (entity.key, *entity.columns))
-    identity_conflicts = ""
+    ownership_sql = ""
+    ownership_filter = ""
     if entity.identity:
-        identity_conflicts = f"""
-        union
-        select s.{entity.key}, s.event_ts
-        from eligible_history s left join {entity.target} t on t.{entity.key} = s.{entity.key}
-        left join (
-            select {entity.key} from eligible_history
-            group by {entity.key} having count(distinct {entity.identity}) > 1
-        ) ownership on ownership.{entity.key} = s.{entity.key}
-        where (t.{entity.key} is not null and s.{entity.identity} <> t.{entity.identity})
-           or (t.{entity.key} is null and ownership.{entity.key} is not null)
+        ownership_sql = (ROOT / "warehouse/prepare_ownership.sql").read_text()
+        ownership_filter = """
+        left join ownership_rejections o on o.file_id = s.file_id
+            and o.source_row = s.source_row and o.array_index = s.array_index
         """
     db.execute(
         (ROOT / "warehouse/prepare_publication.sql").read_text().format(
             feed=entity.feed, key=entity.key, staging=entity.staging, target=entity.target,
             select_columns=selected + ", false as is_disputed",
-            tie_break=entity.tie_break, identity_conflicts=identity_conflicts,
+            tie_break=entity.tie_break,
+            ownership_sql=ownership_sql, ownership_join=ownership_filter,
+            ownership_where="o.file_id is null" if entity.identity else "true",
         )
     )
 
@@ -77,9 +74,18 @@ def merge(db, entity, target, source):
 
 
 def merge_entity(db, entity):
+    conflicts = f"select {entity.key}, event_ts from batch_conflicts"
+    disputes = conflicts
+    if entity.identity:
+        conflicts += " union select transaction_key, event_ts from ownership_rejections"
+        disputes += """
+            union select o.transaction_key, o.event_ts from ownership_rejections o
+            left join ops.redemption_owner_resolutions r on r.transaction_key = o.transaction_key
+            where r.transaction_key is null
+        """
     db.execute(
         f"""
-        merge into ops.event_conflicts t using batch_conflicts s
+        merge into ops.event_conflicts t using ({conflicts}) s
            on t.feed = '{entity.feed}' and t.entity_key = s.{entity.key} and t.event_ts = s.event_ts
         when not matched then insert (feed, entity_key, event_ts)
         values ('{entity.feed}', s.{entity.key}, s.event_ts)
@@ -89,7 +95,7 @@ def merge_entity(db, entity):
     db.execute(
         f"""
         update {entity.target} set is_disputed = true, updated_at = current_timestamp
-        from batch_conflicts c where {target_name}.{entity.key} = c.{entity.key}
+        from ({disputes}) c where {target_name}.{entity.key} = c.{entity.key}
             and {target_name}.event_ts = c.event_ts and not {target_name}.is_disputed
         """
     )
@@ -125,4 +131,19 @@ def publish_redemptions(db):
     prepare_metrics(db, REDEMPTIONS)
     with transaction(db):
         merge_entity(db, REDEMPTIONS)
+        db.execute(
+            """
+            merge into ops.redemption_owner_occurrences t using (
+                select r.* from ownership_rejections r join pending_files p on p.file_id = r.file_id
+            ) s on t.file_id = s.file_id and t.source_row = s.source_row
+                and t.array_index = s.array_index
+            when not matched then insert (
+                transaction_key, member_key, event_ts, file_id, source_row, array_index,
+                accepted_file_id, accepted_source_row, accepted_array_index
+            ) values (
+                s.transaction_key, s.member_key, s.event_ts, s.file_id, s.source_row, s.array_index,
+                s.accepted_file_id, s.accepted_source_row, s.accepted_array_index
+            )
+            """
+        )
         mark_published(db)

@@ -35,3 +35,5 @@ C1 was removed from the shared SQL with an equijoin to distinct historical signa
 H1, M1, M2 and M3 have permanent regressions. The supplied workbook load returned 9 RAW, 8 published and 1 INVALID_ENROLLMENT quarantine. The local parser rejects nested duplicate keys before DuckDB casting. The cloud loader explicitly uses strict native JSON parsing. Native parsing parity remains to be verified.
 
 M4 now exits nonzero when registered files still require RAW and the original input was not supplied. The operator can explicitly abandon withdrawn discoveries while leaving their audit rows intact. The CLI regression plus existing recovery tests returned **4 passed**.
+
+H2 has a durable owner-confirmation operation, occurrence lineage and replay-safe confirmed ownership. The DuckDB regression covers a first-seen mixed-owner conflict, rollback during confirmation, authorized publication, rejection at the same timestamp, and replay. Targeted publication tests returned **11 passed**. Snowflake execution remains pending.

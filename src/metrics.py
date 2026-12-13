@@ -17,6 +17,12 @@ def prepare_metrics(db, entity):
             key=entity.key, staging=entity.staging, target=entity.target,
             array_index="s.array_index" if redemption else "0",
             match_array_index="and u.array_index = s.occurrence_index" if redemption else "",
+            ownership_outcome="when o.file_id is not null then 'CONFLICT'" if redemption else "",
+            ownership_join=(
+                "left join ownership_rejections o on o.file_id = s.file_id "
+                "and o.source_row = s.source_row and o.array_index = s.occurrence_index"
+                if redemption else ""
+            ),
         )
     )
     event_counts = ", ".join(
