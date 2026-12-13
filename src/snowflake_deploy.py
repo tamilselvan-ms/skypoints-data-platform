@@ -20,8 +20,9 @@ from src.ingestion import (
     transaction,
     writer_lock,
 )
-from src.publication import COUNTRY_COLUMNS, publish_members, publish_redemptions
 from src.ownership import resolve_owner
+from src.publication import COUNTRY_COLUMNS, MEMBERS, REDEMPTIONS, publish_members, publish_redemptions
+from src.signatures import rebuild_signatures
 from src.staging import dbt_command
 
 SQL = ROOT / "warehouse/snowflake"
@@ -284,7 +285,9 @@ def stamp_failure(db, durable_state, error, feed=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("bootstrap", "run", "abandon-file", "resolve-owner"))
+    parser.add_argument(
+        "command", choices=("bootstrap", "run", "abandon-file", "resolve-owner", "rebuild-ledger")
+    )
     parser.add_argument("--stage", choices=STAGES, default="internal")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--file-id")
@@ -292,6 +295,7 @@ def main():
     parser.add_argument("--transaction-key")
     parser.add_argument("--member-key")
     parser.add_argument("--actor")
+    parser.add_argument("--feed", choices=("members", "redemptions"))
     args = parser.parse_args()
     lock_path = os.environ.get("SKYPOINTS_SNOWFLAKE_LOCK_PATH")
     if not lock_path:
@@ -303,6 +307,10 @@ def main():
     with writer_lock(lock_path), snowflake_session() as db:
         if args.command == "bootstrap":
             bootstrap(db)
+        elif args.command == "rebuild-ledger":
+            if not args.feed:
+                parser.error("rebuild-ledger requires --feed")
+            rebuild_signatures(db, MEMBERS if args.feed == "members" else REDEMPTIONS)
         elif args.command == "abandon-file":
             if not args.file_id or not args.reason:
                 parser.error("abandon-file requires --file-id and --reason")

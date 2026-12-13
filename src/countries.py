@@ -44,10 +44,23 @@ def prepare_moves(db):
         where d.country_code <> s.country_code
         """
     )
+    db.execute(
+        """
+        create or replace temporary table member_country_writes as
+        select member_key, country_code from accepted_updates
+        union
+        select d.member_key, d.country_code
+        from gold.dim_member d join batch_conflicts c
+            on d.member_key = c.member_key and d.event_ts = c.event_ts
+        left join accepted_updates u on u.member_key = d.member_key
+        where not d.is_disputed and u.member_key is null
+        """
+    )
 
 
 def delete_previous_countries(db):
-    for code, table in COUNTRIES.items():
+    for (code,) in db.execute("select distinct previous_country from moving_members").fetchall():
+        table = COUNTRIES[code]
         db.execute(
             f"""
             delete from gold.{table} using moving_members m
@@ -60,14 +73,15 @@ def publish_countries(db, columns):
     assignments = ", ".join(f"{name} = s.{name}" for name in columns if name != "member_key")
     fields = ", ".join(columns)
     values = ", ".join(f"s.{name}" for name in columns)
-    for code, table in COUNTRIES.items():
+    for (code,) in db.execute("select distinct country_code from member_country_writes").fetchall():
+        table = COUNTRIES[code]
         db.execute(
             f"""
             merge into gold.{table} t using (
                 select {fields} from gold.dim_member
-                where country_code = '{code}' and member_key in
-                   (select member_key from accepted_updates union
-                    select member_key from batch_conflicts)
+                where member_key in (
+                    select member_key from member_country_writes where country_code = '{code}'
+                )
             ) s on t.member_key = s.member_key
             when matched then update set {assignments}
             when not matched then insert ({fields}) values ({values})

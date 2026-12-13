@@ -39,3 +39,16 @@ M4 now exits nonzero when registered files still require RAW and the original in
 H2 has a durable owner-confirmation operation, occurrence lineage and replay-safe confirmed ownership. The DuckDB regression covers a first-seen mixed-owner conflict, rollback during confirmation, authorized publication, rejection at the same timestamp, and replay. Targeted publication tests returned **11 passed**. Snowflake execution remains pending.
 
 H4 now compares entity keys, source lineage, timestamps, derived columns and business payloads with staging and detects missing or duplicate redemption document/occurrence identifiers. Affected updates reconcile inside the publication transaction. The targeted suite returned **23 passed**, including six corrupted-GOLD cases that each fail the intended dbt test.
+
+## Exact history without wide materialization
+
+H3 now uses a signature ledger at `(feed, entity_key, event_ts, record_hash)`. Bootstrap initializes new ledgers; an existing warehouse backfills each feed on first use. The publisher persists valid pending signatures with GOLD and the file marker, including signatures for conflicts and older valid events. Rebuild reads all archived staging without a time cutoff. A rollback and a rebuild/late-conflict regression passed. Country merges now run only for destinations whose members changed and deletions only for actual source countries. **15 targeted tests passed.**
+
+Using `scripts/profile_publication.py` on the same synthetic DuckDB fixture and 100,000 generated historical occurrences, comparing `49e6149` with the remediated implementation:
+
+| Case | Before preparation | After preparation | Historical materialization / lookup |
+| --- | ---: | ---: | --- |
+| One new timestamp beyond history | 0.162586 s | 0.003957 s | Before: 100,002 wide eligible rows and a sequential staging scan. After: 1 wide pending row, 0 matching signatures, optimizer EMPTY_RESULT for the compact lookup. |
+| One timestamp inside history | 0.164367 s | 0.005865 s | Before: 100,002 wide eligible rows and a sequential staging scan. After: 1 wide pending row, 1 matching signature, sequential signature scan still present. |
+
+First ledger build materialized 100,005 distinct signatures and took 0.173434 s and 0.159993 s in the two cases. These single-run DuckDB timings are sensitive to environment and cache state. The steady-state measure covers publisher preparation, excluding fixture generation and ledger build. The optimizer's reported rows are operator output rows, not physical bytes or Snowflake partitions. Recreate using a completed synthetic fixture database and set PYTHONPATH to the desired checkout before running the same script, optionally with `--in-range`.

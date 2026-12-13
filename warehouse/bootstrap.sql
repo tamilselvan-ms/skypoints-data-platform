@@ -67,3 +67,17 @@ create table if not exists ops.file_metrics (
     conflict_events bigint not null,
     superseded_events bigint not null
 );
+
+create table if not exists ops.event_signatures (
+    feed varchar not null,
+    entity_key varchar not null,
+    event_ts timestamp not null,
+    record_hash varchar not null,
+    owner_key varchar not null,
+    primary key (feed, entity_key, event_ts, record_hash)
+);
+
+create table if not exists ops.signature_ledger_state (
+    feed varchar primary key,
+    rebuilt_at timestamptz not null default current_timestamp
+);

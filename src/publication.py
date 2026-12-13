@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from src.countries import delete_previous_countries, prepare_moves, publish_countries
 from src.ingestion import ROOT, transaction
 from src.metrics import persist_metrics, prepare_metrics
+from src.signatures import ensure_signatures, persist_signatures
 
 
 @dataclass(frozen=True)
@@ -42,22 +43,29 @@ COUNTRY_COLUMNS = (*MEMBERS.stored_columns, 'created_at', 'updated_at')
 
 
 def prepare(db, entity):
+    ensure_signatures(db, entity)
     selected = ", ".join(f"s.{name}" for name in (entity.key, *entity.columns))
     ownership_sql = ""
-    ownership_filter = ""
+    ownership_join = ""
+    signature_owner_filter = ""
     if entity.identity:
         ownership_sql = (ROOT / "warehouse/prepare_ownership.sql").read_text()
-        ownership_filter = """
+        ownership_join = """
         left join ownership_rejections o on o.file_id = s.file_id
             and o.source_row = s.source_row and o.array_index = s.array_index
+        """
+        signature_owner_filter = """
+        join ownership_policy p on p.transaction_key = s.entity_key
+        where p.expected_owner is null or p.expected_owner = s.owner_key
         """
     db.execute(
         (ROOT / "warehouse/prepare_publication.sql").read_text().format(
             feed=entity.feed, key=entity.key, staging=entity.staging, target=entity.target,
             select_columns=selected + ", false as is_disputed",
             tie_break=entity.tie_break,
-            ownership_sql=ownership_sql, ownership_join=ownership_filter,
+            ownership_sql=ownership_sql, ownership_join=ownership_join,
             ownership_where="o.file_id is null" if entity.identity else "true",
+            owner_column=entity.identity or "''", signature_owner_filter=signature_owner_filter,
         )
     )
 
@@ -119,8 +127,9 @@ def merge_entity(db, entity):
     reconcile_updates(db, entity, "accepted_updates")
 
 
-def mark_published(db):
+def mark_published(db, entity):
     persist_metrics(db)
+    persist_signatures(db, entity)
     db.execute(
         """
         update ops.ingestion_audit set status = 'PUBLISHED', last_success = 'PUBLISHED',
@@ -140,7 +149,7 @@ def publish_members(db, fault=None):
         if fault:
             fault("after_country_delete")
         publish_countries(db, COUNTRY_COLUMNS)
-        mark_published(db)
+        mark_published(db, MEMBERS)
 
 
 def publish_redemptions(db):
@@ -163,4 +172,4 @@ def publish_redemptions(db):
             )
             """
         )
-        mark_published(db)
+        mark_published(db, REDEMPTIONS)

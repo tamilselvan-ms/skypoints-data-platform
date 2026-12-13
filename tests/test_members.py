@@ -1,7 +1,8 @@
 import pytest
 
 from src.ingestion import checkpoint, connect
-from src.publication import publish_members
+from src.publication import MEMBERS, publish_members
+from src.signatures import rebuild_signatures
 
 STAGE = """
 create table stg.stg_members as
@@ -99,6 +100,7 @@ def test_atomic_migration_and_retry(db):
     assert db.execute("select last_success from ops.ingestion_audit where file_id = 'move'").fetchone() == (
         "STAGED",
     )
+    assert db.execute("select count(*) from ops.event_signatures").fetchone() == (1,)
 
     publish_members(db)
     assert state(db) == ("move", "USA", False)
@@ -157,3 +159,14 @@ def test_duplicate_against_multiple_historical_occurrences(db):
         "select source_occurrences, duplicate_events from ops.file_metrics "
         "where file_id = 'another_file'"
     ).fetchone() == (1, 1)
+
+
+def test_rebuild_preserves_conflicts_and_excludes_pending_signatures(db):
+    event(db, "accepted", "2024-01-01")
+    publish_members(db)
+    event(db, "contender", "2024-01-01", country="USA", payload="other")
+    rebuild_signatures(db, MEMBERS)
+    assert db.execute("select record_hash from ops.event_signatures").fetchall() == [("hash",)]
+    publish_members(db)
+    assert state(db) == ("accepted", "IND", True)
+    assert db.execute("select count(*) from ops.event_signatures").fetchone() == (2,)

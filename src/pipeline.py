@@ -18,8 +18,9 @@ from src.ingestion import (
     transaction,
     writer_lock,
 )
-from src.publication import publish_members, publish_redemptions
 from src.ownership import resolve_owner
+from src.publication import MEMBERS, REDEMPTIONS, publish_members, publish_redemptions
+from src.signatures import rebuild_signatures
 from src.staging import dbt_command
 
 PUBLISHERS = {"members": publish_members, "redemptions": publish_redemptions}
@@ -88,6 +89,8 @@ def main():
     subcommands = parser.add_subparsers(dest="command", required=True)
     subcommands.add_parser("bootstrap")
     subcommands.add_parser("demo")
+    rebuild = subcommands.add_parser("rebuild-ledger", help="Rebuild signatures from archived staging")
+    rebuild.add_argument("--feed", choices=PUBLISHERS, required=True)
     abandon = subcommands.add_parser("abandon-file", help="Retire an incomplete RAW discovery")
     abandon.add_argument("--file-id", required=True)
     abandon.add_argument("--reason", required=True)
@@ -110,6 +113,9 @@ def main():
         from src.demo import demo
 
         print(json.dumps(demo(run), sort_keys=True))
+    elif args.command == "rebuild-ledger":
+        with writer_lock(args.db), connect(args.db) as db:
+            rebuild_signatures(db, MEMBERS if args.feed == "members" else REDEMPTIONS)
     elif args.command == "abandon-file":
         try:
             with writer_lock(args.db), connect(args.db) as db:

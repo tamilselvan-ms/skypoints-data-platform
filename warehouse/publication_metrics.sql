@@ -10,11 +10,6 @@ with occurrences as (
                order by file_id, source_row, occurrence_index
            ) as duplicate_rank
     from occurrences
-), historical_signatures as (
-    select distinct h.{key} as entity_key, h.event_ts, h.record_hash
-    from eligible_history h
-    left join pending_files p on p.file_id = h.file_id
-    where p.file_id is null
 )
 select s.file_id, case
     when not s.is_valid then 'REJECTED'
