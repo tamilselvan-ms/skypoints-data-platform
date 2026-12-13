@@ -25,3 +25,7 @@ Audit baseline: `49e6149`, 5.5/10, Requires changes. The independent review repr
 
 - `python -m pytest -q -p no:cacheprovider --tb=short tests/test_audit_regressions.py` on the unchanged implementation returned **7 failed in 18.95 s**. The failures cover duplicate keys, multiline whitespace, source date formats, empty members, stuck RAW recovery, ownership conflicts and warehouse integrity.
 - The original isolated history profile materialized **100,002 wide rows** for one affected key and one accepted update out of 100,007 staged rows. DuckDB performed a sequential staging scan. The profiled SELECT took 0.0112 s and the whole script took 0.83 s, including fixture database copy, generation and profiling. These are local measurements.
+
+## Publisher SQL
+
+C1 was removed from the shared SQL with an equijoin to distinct historical signatures. The redemption ownership query also uses a grouped join in place of a subquery nested under OR. The targeted member, redemption and deployment tests returned **16 passed, 1 skipped**. Execute both native publishers against an approved disposable Snowflake database, including the duplicate-signature, migration and rollback cases, to verify the live dialect. Only the static restriction and DuckDB behavior are verified.

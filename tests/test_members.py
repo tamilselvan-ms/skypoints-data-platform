@@ -145,3 +145,15 @@ def test_incomplete_staging_blocks_publication(db):
         publish_members(db)
     assert state(db) is None
     assert db.execute("select last_success from ops.ingestion_audit").fetchone() == ("STAGED",)
+
+
+def test_duplicate_against_multiple_historical_occurrences(db):
+    event(db, "original", "2024-01-01")
+    event(db, "initial_duplicate", "2024-01-01")
+    publish_members(db)
+    event(db, "another_file", "2024-01-01")
+    publish_members(db)
+    assert db.execute(
+        "select source_occurrences, duplicate_events from ops.file_metrics "
+        "where file_id = 'another_file'"
+    ).fetchone() == (1, 1)

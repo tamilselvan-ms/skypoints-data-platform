@@ -49,11 +49,12 @@ def prepare(db, entity):
         union
         select s.{entity.key}, s.event_ts
         from eligible_history s left join {entity.target} t on t.{entity.key} = s.{entity.key}
+        left join (
+            select {entity.key} from eligible_history
+            group by {entity.key} having count(distinct {entity.identity}) > 1
+        ) ownership on ownership.{entity.key} = s.{entity.key}
         where (t.{entity.key} is not null and s.{entity.identity} <> t.{entity.identity})
-           or (t.{entity.key} is null and s.{entity.key} in (
-               select {entity.key} from eligible_history
-               group by {entity.key} having count(distinct {entity.identity}) > 1
-           ))
+           or (t.{entity.key} is null and ownership.{entity.key} is not null)
         """
     db.execute(
         (ROOT / "warehouse/prepare_publication.sql").read_text().format(
