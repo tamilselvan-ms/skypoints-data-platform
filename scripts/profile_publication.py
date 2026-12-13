@@ -1,6 +1,7 @@
 """Profile one hot-key update in a disposable copy of a synthetic fixture warehouse."""
 
 import argparse
+import json
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +23,17 @@ from ops.event_signatures h
 join pending_times p on p.entity_key = h.entity_key and p.event_ts = h.event_ts
 where h.feed = 'members'
 """
+
+
+def print_scans(node):
+    if "operator_rows_scanned" in node and "SCAN" in node.get("operator_name", ""):
+        table = node.get("extra_info", {}).get("Table", "<temporary>")
+        print(
+            f"scan {table}: {node['operator_rows_scanned']} rows scanned, "
+            f"{node['operator_cardinality']} rows returned"
+        )
+    for child in node.get("children", ()):
+        print_scans(child)
 
 
 def main():
@@ -77,7 +89,10 @@ def main():
             )
             for table in relations:
                 print(table, db.execute(f"select count(*) from {table}").fetchone()[0])
-            print(db.execute(LEDGER_PROFILE if ledger else PROFILE).fetchone()[1])
+            query = LEDGER_PROFILE if ledger else PROFILE
+            plan = db.execute(query.replace("explain analyze", "explain (analyze, format json)"))
+            print_scans(json.loads(plan.fetchone()[1]))
+            print(db.execute(query).fetchone()[1])
 
 
 if __name__ == "__main__":

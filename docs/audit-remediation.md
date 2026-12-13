@@ -1,25 +1,29 @@
 # Audit remediation
 
-Audit baseline: `49e6149`, 5.5/10, Requires changes. The independent review reproduced 37 passing pytest tests, one skipped native Snowflake test, and 10 passing DuckDB dbt checks. The audit's temporary tests were recovered and adapted into synthetic regression coverage. Source workbooks and private databases stay outside Git.
+## Executive summary
 
-| ID | Severity | Baseline evidence | Planned resolution | Status / verification |
-| --- | --- | --- | --- | --- |
-| C1 | Critical | Projected correlated EXISTS under OR in shared publisher | Join distinct historical signatures | Open, documented Snowflake restriction |
-| H1 | High | DuckDB publishes duplicate JSON member keys | Strict nested JSON key validation | Open, reproduced locally |
-| H2 | High | First-seen multi-owner key never publishes | Audited owner confirmation and replay | Open, reproduced locally |
-| H3 | High | One update materializes 100,002 historical rows | Compact transactional signature ledger | Open, profiled locally |
-| H4 | High | Gold payload corruption passes dbt | Compare published values with accepted staging | Open, reproduced locally |
-| H5 | High | Manifest path/count cannot attest loaded bytes | Persist full evidence and enforce a trusted immutable landing contract | Open, static review |
-| M1 | Medium | Unsupported USA dates reach GOLD | Strict adapter formats and calendar bounds | Open, reproduced locally |
-| M2 | Medium | Leading newline breaks formatted JSON ingest | Bounded format detection | Open, reproduced locally |
-| M3 | Medium | Empty member file completes | Quarantine a missing header, retain valid header-only files | Open, reproduced locally |
-| M4 | Medium | Stuck DISCOVERED batch exits zero | Make unresolved work visible to automation | Open, reproduced locally |
-| M5 | Medium | Filename authority and crosswalk are provisional | Document open source decisions | Open, design assumption |
-| M6 | Medium | Incomplete incident evidence and permissive local modes | Operational audit and owner-only files | Open, verified locally and from code |
-| M7 | Medium | Cloud and local business edge cases lack shared tests | Shared vectors and native test plan | Open, cloud execution unverified |
-| L1 | Low | README omits source checkout, intake and recovery constraints | Verify clean checkout and update commands | Open, verified from code |
-| L2 | Low | Drift risk in dialect and routing contracts | Centralize declarations and test alignment | Open, verified from code |
-| L3 | Low | AI log lacks decision provenance | Record actual remediation choices and evidence | Open, documentation review |
+**Verdict: Ready for assessment submission using the documented DuckDB fallback.** The independent audit started at `49e6149`, scored 5.5/10 and required changes. All seven original adversarial scenarios now pass permanent regressions. The fixture, workbook and migration paths passed independently. The published Snowflake path has an offline syntax review and shared test vectors; native execution and S3 policy/byte-identity controls remain unverified. A production launch needs that separate sign-off.
+
+## Finding closure
+
+| ID | Severity | Status | Implementation and evidence |
+| --- | --- | --- | --- |
+| C1 | Critical | PARTIALLY ADDRESSED | Removed the projected correlated subquery and OR restriction in the publisher. `warehouse/publication_metrics.sql:14`, `warehouse/prepare_publication.sql:18`. Both feeds pass on DuckDB, including one event matched to several identical archived occurrences. The native publisher still needs compilation and execution. |
+| H1 | High | FIXED | `src/adapters.py:196` rejects repeated keys at every object depth before DuckDB casting, preserving raw JSON. Tested top-level, nested and escaped duplicate keys. `src/snowflake_deploy.py` explicitly requests strict Snowflake parsing and detects duplicates by comparing strict and permissive results. The latter path requires a native run. |
+| H2 | High | FIXED | `warehouse/redemptions.sql:27` stores disputed occurrences and resolutions. `src/ownership.py:7` transactionally records the operator decision and publishes eligible state. Tests cover rollback, subsequent legitimate events, unauthorized events sharing the timestamp and replay. |
+| H3 | High | FIXED | `warehouse/prepare_publication.sql:1` ranks pending payloads using narrow historical signatures. `src/signatures.py:13` supports full rebuild; `src/signatures.py:38` persists updates with publication. Country writes are limited to changed destinations. Physical scans may still occur, as the benchmark shows. |
+| H4 | High | FIXED | `dbt/tests/published_lineage_is_valid.sql:3` compares actual GOLD fields, key and timestamp with accepted staging. Document and flattened-occurrence keys have dedicated dbt tests. `src/publication.py:84` asserts affected writes within the transaction. Six deliberately corrupted warehouses failed the intended test. |
+| H5 | High | PARTIALLY ADDRESSED | `src/cloud_manifest.py:77` authenticates a content-addressed, versioned manifest and binds it to an approved stage URL. `warehouse/snowflake/stages.sql:17` persists identity and COPY evidence. Local checks cover tampering, stage URL mismatch and counts. Effective S3 immutability and native COPY remain unverified. |
+| M1 | Medium | FIXED | `src/adapters.py:121` uses source-specific date formats and `dbt/macros/dialect.sql:22` rejects year zero. Permanent tests reject incompatible USA inputs. Replayed supplied workbooks returned 9 RAW, 8 GOLD and 1 invalid enrollment. |
+| M2 | Medium | FIXED | `src/adapters.py:208` detects valid formatted JSON after leading whitespace and preserves the full original document. The regression publishes its expected fact. Cloud intake intentionally requires NDJSON. |
+| M3 | Medium | FIXED | `src/adapters.py:90` retains an empty member file as a synthetic file-level diagnostic in RAW at row 1, with `REJECTED` terminal audit disposition. A valid header-only file completes with zero details. Both cases pass. |
+| M4 | Medium | FIXED | `src/ingestion.py:19` queries unresolved discoveries and the two CLIs return nonzero for a blocked resume. Explicit abandonment preserves the reason and audit history. Verified via the local CLI failure, abandonment and successful rerun. |
+| M5 | Medium | DOCUMENTED ASSUMPTION | `docs/contracts.md` documents filename-time authority, business date, same-time corrections, namespace and crosswalk, and adjudication authority. Business approval is outstanding. |
+| M6 | Medium | PARTIALLY ADDRESSED | `src/ingestion.py` restricts owner-only database/lock creation and modes on existing files. `src/metrics.py` and `warehouse/redemptions.sql` persist change counters and incident lineage. Tests cover privacy modes and counter types. Cloud grants, masking, and effective access remain external. |
+| M7 | Medium | PARTIALLY ADDRESSED | `tests/conftest.py` defines business vectors run by `tests/test_business_vectors.py:6` and the credential-gated native suite. DuckDB passed. No live Snowflake environment was available. |
+| L1 | Low | FIXED | `README.md:5` documents the source checkout, intake, recovery, ownership and ledger commands. A fresh local clone, clean Python 3.12 venv, pinned install and README smoke run passed. |
+| L2 | Low | PARTIALLY ADDRESSED | `src/snowflake_deploy.py` renders member headers from the common adapter declarations and `tests/test_contracts.py` validates every seed mapping against physical tables. Separate dialect-specific RAW parsing and bootstrap adaptations remain. Native equivalence is unverified. |
+| L3 | Low | FIXED | `docs/decisions.md` records actual AI-assisted decisions, alternatives considered and rejected, and independent verification. Each remediation commit is traceable without changing the audit baseline or implying facts about earlier development. |
 
 ## Baseline run
 
@@ -28,7 +32,7 @@ Audit baseline: `49e6149`, 5.5/10, Requires changes. The independent review repr
 
 ## Publisher SQL
 
-C1 was removed from the shared SQL with an equijoin to distinct historical signatures. The redemption ownership query also uses a grouped join in place of a subquery nested under OR. The targeted member, redemption and deployment tests returned **16 passed, 1 skipped**. Execute both native publishers against an approved disposable Snowflake database, including the duplicate-signature, migration and rollback cases, to verify the live dialect. Only the static restriction and DuckDB behavior are verified.
+C1 was removed from the shared SQL with an equijoin to distinct historical signatures. The redemption ownership query also uses a grouped join in place of a subquery nested under OR. The targeted member, redemption and deployment tests returned **16 passed, 1 skipped**. Execute both native publishers against an approved disposable Snowflake database, including the duplicate-signature, migration and rollback cases, to verify the live dialect. Only the static restriction and DuckDB behavior are verified. [Snowflake subquery operators](https://docs.snowflake.com/en/sql-reference/operators-subquery)
 
 ## Input validation
 
@@ -62,3 +66,44 @@ M6 gained owner-only local warehouse and lock creation, ownership incident linea
 ## Shared contracts and verification
 
 The shared business vectors ran locally with the parser, country contract and manifest tests. **14 passed, 1 skipped**. The skipped native Snowflake case invokes the same vectors in addition to COPY, migration rollback and dbt checks. The country contract test checks every seed mapping against physical targets. Snowflake header field sets now render from the local adapter vocabulary. The unresolved source decisions and intentional input differences are documented in `docs/contracts.md` and `docs/deployment.md`.
+
+
+## Final execution and reproducibility
+
+| Verification | Before | After |
+| --- | --- | --- |
+| Entire pytest suite | 37 passed, 1 skipped | 63 passed, 1 skipped in 68.46 s using the working checkout |
+| Audit and recovery scenarios | Seven original adversarial scenarios failed | 17 passed in 51.57 s across audit regressions, expanded corruption/header cases, rollback and durable recovery |
+| Full DuckDB dbt tests | 10 passed, including the false-positive integrity test | 11 passed for the valid fixture warehouse. Six corruptions each failed the value/lineage test as expected. |
+| Actual workbook run and replay | 9 RAW, 8 GOLD, 1 invalid enrollment | 9 RAW, 8 GOLD, 1 invalid enrollment, 0 country discrepancies, 8 valid signatures and two attempts per file |
+| Two independent demos | Matching DuckDB summaries | Matching fresh-clone summaries. 7 final members, 3 facts, 1 quarantined member, 0 differences. |
+| Snowflake offline | Parse passed, native skip | Parse passed with dbt-core 1.10.15 and dbt-snowflake 1.12.6. No native credentials or approved warehouse were available. |
+| Fresh checkout | Existing environment originally used | Clean local clone at `7673e34`, new Python 3.12 venv, public PyPI install of `.[local,dev]`, README bootstrap/run, both demos, 11 dbt checks and Ruff passed. Fresh-venv pytest also returned 63 passed, 1 skipped in 67.78 s. |
+| Lint, dependency check and whitespace | Passed | Ruff, pip check and git diff --check passed. |
+
+The native verification gate remains `SKYPOINTS_SNOWFLAKE_INTEGRATION=1 pytest -q tests/test_snowflake_deployment.py` against an approved `SKYPOINTS_CI_*` database. Run the shared business vectors, both native publisher paths, COPY evidence reconciliation and the rollback injection there. Verify the external-stage URL, trusted producer, effective create-only/no-delete restrictions and IAM/KMS access separately before executing a signed S3 batch.
+
+The final benchmark rerun added DuckDB JSON-profile scan counts. For an out-of-range update, preparation went from **0.1630 s** to **0.0055 s**. For the in-range timestamp it went from **0.1687 s** to **0.0117 s**. In both baseline runs the staging scan examined 100,007 rows and returned 100,002 wide historical rows. The new out-of-range lookup produced an EMPTY_RESULT without scanning the ledger. The new in-range lookup sequentially scanned 100,005 compact signatures and returned one. The full-width pending work remained one row in both cases. One-time rebuild took 0.1971 s and 0.1780 s, respectively. These timings differ slightly from the earlier rerun above. The recorded scan counts apply to the compared history lookups on DuckDB, not to total pipeline I/O or Snowflake partitions.
+
+## Incremental history
+
+| Commit | Change |
+| --- | --- |
+| `3e9493b` | Preserve the seven independently failing regression cases and the audit tracker |
+| `b37ea33` | Replace projected correlated duplicate detection with a distinct-signature join |
+| `42fa7de` | Reject ambiguous JSON and invalid source shapes |
+| `370074f` | Report and explicitly retire incomplete RAW discoveries |
+| `d44f606` | Audit and resolve disputed redemption ownership transactionally |
+| `ee8372e` | Verify warehouse payloads and accepted source lineage |
+| `e297faf` | Publish from pending payloads and a transactional signature ledger |
+| `129af79` | Require authenticated cloud manifests, record COPY work, and protect local files |
+| `7673e34` | Share warehouse business vectors and document source contracts |
+
+A reachable-history scan through the implementation and parity commits found no matches to common private-key headers, AWS access keys, GitHub tokens, literal passwords or credentials embedded in URLs. The only tracked data were the two original synthetic feeds and the country mapping CSV. The scan is pattern based. The supplied workbooks, private runtime data, and credentials remain outside Git. No push or publication was attempted.
+
+## Remaining assumptions and risks
+
+- Confirm the authoritative event clock, separate business dates, upstream correction revisions, global ID uniqueness and the legacy crosswalk. Derived age and stale status remain as of the accepted observation date.
+- Confirm the transaction grain, allowed source values, who may adjudicate owner changes, and snapshot versus delta semantics. The repository supplies a reviewed administrative operation, while its authorization belongs to the deployment owner.
+- Keep S3 provenance, effective bucket policy, grants and masking under deployment control. Native Snowflake SQL, rollback, COPY and S3 reads still need live evidence.
+- Establish production limits for input size, JSON expansion, retention, concurrency, and late arrivals. Measure native scan, spill, credits and SLA with representative data. The local history benchmark does not establish billion-record production throughput.
