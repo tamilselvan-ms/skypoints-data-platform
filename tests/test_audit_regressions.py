@@ -181,6 +181,60 @@ def test_dbt_detects_gold_payload_drift_even_with_unchanged_hash(
     assert failure.value.returncode == 1
 
 
+@pytest.mark.parametrize("statements", [
+    (
+        "delete from gold.dim_member where member_key = 'SKYPOINTS:0001'",
+        "delete from gold.table_india where member_key = 'SKYPOINTS:0001'",
+        "delete from gold.fact_redemption where txn_id = 'SYN002'",
+    ),
+    (
+        "insert into gold.fact_redemption select * replace ('unexpected' as transaction_key) "
+        "from gold.fact_redemption where txn_id = 'SYN002'",
+    ),
+    (
+        "update stg.stg_members set was_published = false",
+        "delete from gold.dim_member",
+    ),
+])
+def test_dbt_detects_missing_unexpected_or_unrecorded_publication(
+    tmp_path, published_fixture, statements
+):
+    db = tmp_path / "test.duckdb"
+    shutil.copyfile(published_fixture, db)
+    with connect(db) as con:
+        for statement in statements:
+            con.execute(statement)
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        dbt_command(db, "test", "--select", "published_keys_match_acceptance")
+    assert failure.value.returncode == 1
+
+
+def test_dbt_detects_stale_but_internally_consistent_gold(tmp_path, published_fixture):
+    db = tmp_path / "test.duckdb"
+    shutil.copyfile(published_fixture, db)
+    tables = ("dim_member", "table_india", "fact_redemption")
+    with connect(db) as con:
+        for table in tables:
+            con.execute(f"create table previous_{table} as select * from gold.{table}")
+
+    original = next((ROOT / "data/fixtures").glob("*.dat")).read_text().splitlines()
+    member = member_file(tmp_path, "20240116_000000", "\n".join(original[:2]) + "\n")
+    doc = json.loads(next((ROOT / "data/fixtures").glob("*.json")).read_text())
+    doc["feed_date"] = "20240116"
+    redemption = redemption_file(tmp_path, "20240116_000000", json.dumps(doc))
+    run(db, [member, redemption])
+    dbt_command(db, "test", "--select", "published_keys_match_acceptance")
+
+    with connect(db) as con:
+        for table in tables:
+            con.execute(f"delete from gold.{table}")
+            con.execute(f"insert into gold.{table} select * from previous_{table}")
+    dbt_command(db, "test", "--select", "published_lineage_is_valid", "country_targets_reconcile")
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        dbt_command(db, "test", "--select", "published_keys_match_acceptance")
+    assert failure.value.returncode == 1
+
+
 def test_cli_resume_surfaces_unrecoverable_discovered_batch(tmp_path, monkeypatch):
     from src import ingestion
 

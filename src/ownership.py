@@ -1,7 +1,7 @@
 """Explicit owner confirmation for conflicts with retained source evidence."""
 
 from src.ingestion import ROOT, transaction
-from src.publication import REDEMPTIONS, merge, reconcile_updates
+from src.publication import REDEMPTIONS, merge, reconcile_updates, record_acceptance
 
 
 def resolve_owner(db, transaction_key, member_key, actor, reason, *, marker="?", fault=None):
@@ -52,6 +52,7 @@ def resolve_owner(db, transaction_key, member_key, actor, reason, *, marker="?",
     with transaction(db):
         merge(db, REDEMPTIONS, REDEMPTIONS.target, "select * from resolved_redemption_update")
         reconcile_updates(db, REDEMPTIONS, "resolved_redemption_update")
+        record_acceptance(db, REDEMPTIONS, "resolved_redemption_update")
         db.execute(
             f"""
             update gold.fact_redemption set is_disputed = false, updated_at = current_timestamp

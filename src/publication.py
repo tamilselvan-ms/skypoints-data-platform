@@ -97,6 +97,18 @@ def reconcile_updates(db, entity, work_table):
         raise RuntimeError(f"Published {entity.feed} do not reconcile to selected occurrences")
 
 
+def record_acceptance(db, entity, work_table):
+    """Record the accepted STG occurrence in the same transaction as the serving write."""
+    stage_name = entity.staging.rsplit(".", 1)[-1]
+    array_match = f"and {stage_name}.array_index = s.array_index" if entity.identity else ""
+    db.execute(f"""
+        update {entity.staging} set was_published = true
+        from {work_table} s
+        where {stage_name}.file_id = s.file_id and {stage_name}.source_row = s.source_row
+        {array_match}
+    """)
+
+
 def merge_entity(db, entity):
     conflicts = f"select {entity.key}, event_ts from batch_conflicts"
     disputes = conflicts
@@ -125,6 +137,7 @@ def merge_entity(db, entity):
     )
     merge(db, entity, entity.target, "select * from accepted_updates")
     reconcile_updates(db, entity, "accepted_updates")
+    record_acceptance(db, entity, "accepted_updates")
 
 
 def mark_published(db, entity):
@@ -152,9 +165,9 @@ def publish_members(db, fault=None):
         mark_published(db, MEMBERS)
 
 
-def publish_redemptions(db):
+def publish_redemptions(db, *, snowflake=False):
     prepare(db, REDEMPTIONS)
-    prepare_metrics(db, REDEMPTIONS)
+    prepare_metrics(db, REDEMPTIONS, snowflake=snowflake)
     with transaction(db):
         merge_entity(db, REDEMPTIONS)
         db.execute(

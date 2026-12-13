@@ -1,9 +1,13 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from src.adapters import FileSpec
-from src.ingestion import connect
+from src.ingestion import checkpoint, connect, ingest
 from src.pipeline import run
+from src.publication import publish_redemptions
+from src.staging import dbt_command
 
 FIXTURES = Path("data/fixtures")
 
@@ -44,6 +48,27 @@ def test_empty_deliveries_are_rejected_and_empty_array_is_valid(tmp_path):
             ("COMPLETED", "COMPLETED", None, 1, 1, 0),
         ]
         assert db.execute("select count(*) from gold.fact_redemption").fetchone() == (0,)
+
+
+@pytest.mark.parametrize(("corruption", "message"), [
+    ("update stg.stg_redemption_documents set source_row = 2", "RAW-to-STG occurrences"),
+    ("update stg.stg_redemptions set array_index = 0", "redemption array occurrences"),
+    ("update stg.stg_redemptions set array_index = array_index + 1",
+     "redemption array occurrences"),
+])
+def test_pending_redemption_occurrence_coverage(tmp_path, corruption, message):
+    path = tmp_path / "test.duckdb"
+    spec = FileSpec.from_path(next(FIXTURES.glob("*.json")))
+    with connect(path) as db:
+        ingest(db, spec)
+    dbt_command(path, "build", "--exclude", "tag:full_reconciliation")
+    with connect(path) as db:
+        checkpoint(db, spec.file_id, "STAGED")
+        db.execute(corruption)
+        with pytest.raises(RuntimeError, match=message):
+            publish_redemptions(db)
+        assert db.execute("select count(*) from gold.fact_redemption").fetchone() == (0,)
+        assert db.execute("select last_success from ops.ingestion_audit").fetchone() == ("STAGED",)
 
 
 def test_redemption_validation_order_and_late_member(tmp_path):

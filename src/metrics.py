@@ -11,8 +11,61 @@ METRIC_FIELDS = (
 )
 
 
-def prepare_metrics(db, entity):
+def require_occurrence_coverage(db, raw_table, stage_table):
+    mismatch = db.execute(f"""
+        with occurrences as (
+            select r.file_id, r.source_row, 1 as raw_row, 0 as stage_row
+            from {raw_table} r join pending_files p on p.file_id = r.file_id
+            union all
+            select s.file_id, s.source_row, 0, 1
+            from {stage_table} s join pending_files p on p.file_id = s.file_id
+        )
+        select file_id from occurrences group by file_id, source_row
+        having source_row is null or sum(raw_row) <> 1 or sum(stage_row) <> 1
+        limit 1
+    """).fetchone()
+    if mismatch:
+        raise RuntimeError("Pending RAW-to-STG occurrences do not reconcile")
+
+
+def require_redemption_children(db, *, snowflake):
+    array_size = ("array_size(get(r.raw_payload, 'redemptions'))" if snowflake
+                  else "json_array_length(r.raw_payload, '$.redemptions')")
+    mismatch = db.execute(f"""
+        with expected as (
+            select d.file_id, d.source_row, d.transaction_count,
+                   case when d.is_valid then {array_size} else 0 end as array_size
+            from stg.stg_redemption_documents d join pending_files p on p.file_id = d.file_id
+            join raw.redemptions r on r.file_id = d.file_id and r.source_row = d.source_row
+        ), staged as (
+            select s.file_id, s.source_row, count(*) as occurrences,
+                   count(distinct s.array_index) as indexes,
+                   min(s.array_index) as first_index, max(s.array_index) as last_index
+            from stg.stg_redemptions s join pending_files p on p.file_id = s.file_id
+            group by s.file_id, s.source_row
+        )
+        select 1 from expected e
+        full outer join staged s on s.file_id = e.file_id and s.source_row = e.source_row
+        where e.file_id is null or e.array_size is null
+           or e.transaction_count is distinct from e.array_size
+           or e.array_size <> coalesce(s.occurrences, 0)
+           or (s.occurrences > 0 and (
+               s.indexes <> s.occurrences or s.first_index <> 0
+               or s.last_index <> s.occurrences - 1
+           ))
+        limit 1
+    """).fetchone()
+    if mismatch:
+        raise RuntimeError("Pending redemption array occurrences do not reconcile")
+
+
+def prepare_metrics(db, entity, *, snowflake=False):
     redemption = entity.feed == "redemptions"
+    if redemption:
+        require_occurrence_coverage(db, "raw.redemptions", "stg.stg_redemption_documents")
+        require_redemption_children(db, snowflake=snowflake)
+    else:
+        require_occurrence_coverage(db, "raw.members", entity.staging)
     db.execute(
         (ROOT / "warehouse/publication_metrics.sql").read_text().format(
             key=entity.key, staging=entity.staging, target=entity.target,

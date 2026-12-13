@@ -1,5 +1,6 @@
 {{ config(materialized='incremental', incremental_strategy='delete+insert',
-          unique_key=['file_id', 'source_row'], full_refresh=false) }}
+          unique_key=['file_id', 'source_row'], on_schema_change='append_new_columns',
+          full_refresh=false) }}
 
 {% set dimensions = ['member_id', 'member_name', 'enrollment_date', 'last_flight_date',
                      'tier_code', 'agent_name', 'state', 'country', 'post_code', 'dob',
@@ -61,5 +62,6 @@ select case when member_id is not null then concat(source_system, ':', member_id
        {{ canonical_hash(['member_id', 'member_name', 'enrolled', 'flight', 'tier_code',
                           'agent_name', 'state', 'country_code', 'post_code', 'birth',
                           'is_active', 'member_type'],
-                          dates=['enrolled', 'flight', 'birth']) }} as record_hash
+                          dates=['enrolled', 'flight', 'birth']) }} as record_hash,
+       false as was_published
 from validated

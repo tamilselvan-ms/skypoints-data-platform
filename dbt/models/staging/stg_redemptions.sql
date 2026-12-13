@@ -1,5 +1,6 @@
 {{ config(materialized='incremental', incremental_strategy='delete+insert',
-          unique_key=['file_id', 'source_row', 'array_index'], full_refresh=false) }}
+          unique_key=['file_id', 'source_row', 'array_index'],
+          on_schema_change='append_new_columns', full_refresh=false) }}
 
 {% set checks = [
     "case when " ~ json_type('item') ~ " <> 'OBJECT' then 'TRANSACTION_NOT_OBJECT' end",
@@ -65,5 +66,6 @@ select {{ canonical_hash(['partner', 'txn_id']) }} as transaction_key,
        errors, {{ array_length('errors') }} = 0 as is_valid,
        array_to_string(errors, ', ') as validation_comments,
        {{ canonical_hash(['member_key', 'txn_date', 'miles', 'status'], dates=['txn_date']) }}
-           as record_hash
+           as record_hash,
+       false as was_published
 from validated

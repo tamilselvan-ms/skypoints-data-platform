@@ -6,7 +6,7 @@ from src.signatures import rebuild_signatures
 
 STAGE = """
 create table stg.stg_members as
-select *, true as is_valid from gold.dim_member where false
+select *, true as is_valid, false as was_published from gold.dim_member where false
 """
 
 
@@ -28,6 +28,13 @@ def event(db, file_id, day, country="IND", payload="hash", valid=True, name="Syn
         """,
         [file_id, file_id, day, day],
     )
+    db.execute("""
+        insert into raw.members (
+            file_id, source_row, source_system, file_name, checksum, business_date,
+            event_ts, batch_id, raw_record
+        )
+        values (?, 2, 'SKYPOINTS', ?, 'hash', ?, ?, 'batch', 'Synthetic')
+    """, [file_id, file_id, day, day])
     db.execute(
         """
         insert into stg.stg_members (
@@ -101,6 +108,9 @@ def test_atomic_migration_and_retry(db):
         "STAGED",
     )
     assert db.execute("select count(*) from ops.event_signatures").fetchone() == (1,)
+    assert db.execute(
+        "select file_id from stg.stg_members where was_published"
+    ).fetchall() == [("initial",)]
 
     publish_members(db)
     assert state(db) == ("move", "USA", False)
@@ -144,6 +154,17 @@ def test_incomplete_staging_blocks_publication(db):
     event(db, "incomplete", "2024-01-10")
     db.execute("update ops.ingestion_audit set raw_count = 2")
     with pytest.raises(RuntimeError, match="counts do not reconcile"):
+        publish_members(db)
+    assert state(db) is None
+    assert db.execute("select last_success from ops.ingestion_audit").fetchone() == ("STAGED",)
+
+
+def test_balanced_member_count_cannot_hide_missing_and_duplicate_occurrences(db):
+    event(db, "incomplete", "2024-01-10")
+    db.execute("insert into raw.members select * replace (3 as source_row) from raw.members")
+    db.execute("insert into stg.stg_members select * from stg.stg_members")
+    db.execute("update ops.ingestion_audit set raw_count = 2")
+    with pytest.raises(RuntimeError, match="RAW-to-STG occurrences"):
         publish_members(db)
     assert state(db) is None
     assert db.execute("select last_success from ops.ingestion_audit").fetchone() == ("STAGED",)

@@ -340,7 +340,10 @@ def stage_and_publish(db):
             [feed],
         ).fetchone():
             try:
-                publish(db)
+                if feed == "redemptions":
+                    publish(db, snowflake=True)
+                else:
+                    publish(db)
             except Exception as error:
                 stamp_failure(db, "STAGED", error, feed)
                 raise

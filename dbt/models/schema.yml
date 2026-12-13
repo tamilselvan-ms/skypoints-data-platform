@@ -9,6 +9,8 @@ sources:
     schema: ops
     tables:
       - name: ingestion_audit
+      - name: file_metrics
+      - name: redemption_owner_resolutions
       - name: country_reconciliation
   - name: gold
     schema: gold
